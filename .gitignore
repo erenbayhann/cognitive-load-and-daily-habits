@@ -1,0 +1,37 @@
+# --- Personal data: NEVER commit (raw, intermediate and aggregated) ---
+# Only the hand-written academic calendar under data/ may be shared.
+data/*
+!data/calendar.csv
+*.parquet
+*.csv
+!data/calendar.csv
+*.pkl
+*.pickle
+*.xlsx
+*.xls
+*.xml
+*.db
+*.sqlite
+*.zip
+export.xml
+export_cda.xml
+conversations-*.json
+conversation_summaries.json
+conversation_asset_file_names.json
+user_data_tiktok.json
+Starbucks-veri.xlsx
+chatgpt_daily.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
