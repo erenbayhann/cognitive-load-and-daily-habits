@@ -84,7 +84,7 @@ docs/                           PLAN, methodology, data_dictionary, findings, in
 ### Faz 1 — Veri işleme
 **15 Ara Sal — ChatGPT ayrıştırma**
 1. `src/chatgpt_parse.py` — `Parse ChatGPT conversation trees into a message table`
-2. `src/chatgpt_parse.py` — `Convert timestamps to Istanbul time with a 04:00 day boundary`
+2. `src/chatgpt_parse.py`, `src/timeutils.py` — `Add Istanbul local time and a 05:00 analysis-day boundary` (05:00 = en sakin saat; parametre)
 3. `src/validate_chatgpt.py` — `Add parse checks for message counts, empty and duplicate conversations`
 
 **16 Ara Çar — ChatGPT özellikleri**

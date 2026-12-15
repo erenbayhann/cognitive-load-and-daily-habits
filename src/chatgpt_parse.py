@@ -8,7 +8,8 @@ messages are on the branch that was finally shown (`on_main_path`).
 Edited prompts are kept, not dropped: typing them was real effort, which is what
 the cognitive load index tries to measure. Later steps decide what to count.
 
-Timestamps stay in UTC here; converting to local days happens in a later step.
+Each message also gets its Istanbul local time and its analysis `day`
+(see src/timeutils.py for the day boundary).
 
 Usage:
     python -m src.chatgpt_parse
@@ -23,6 +24,7 @@ from typing import Iterator
 import pandas as pd
 
 from src.paths import INTERIM, RAW_CHATGPT, ensure_dirs
+from src.timeutils import DAY_START_HOUR, analysis_day, to_local
 
 OUTPUT = INTERIM / "chatgpt_messages.parquet"
 
@@ -102,12 +104,18 @@ def parse_conversation(conv: dict) -> list[dict]:
     return rows
 
 
-def parse_all(raw_dir: Path = RAW_CHATGPT) -> pd.DataFrame:
-    """Parse every conversation into a message table sorted by time."""
+def parse_all(raw_dir: Path = RAW_CHATGPT, day_start_hour: int = DAY_START_HOUR) -> pd.DataFrame:
+    """Parse every conversation into a message table sorted by time.
+
+    `create_time` stays in UTC; `local_time` is Istanbul time and `day` is the
+    analysis day that starts at `day_start_hour`.
+    """
     rows = [row for conv in iter_conversations(raw_dir) for row in parse_conversation(conv)]
     df = pd.DataFrame(rows)
     for col in ("create_time", "conv_create_time"):
         df[col] = pd.to_datetime(df[col], unit="s", utc=True)
+    df["local_time"] = to_local(df["create_time"])
+    df["day"] = analysis_day(df["local_time"], day_start_hour)
     return df.sort_values(["create_time", "conversation_id"]).reset_index(drop=True)
 
 
@@ -116,7 +124,7 @@ def main() -> None:
     df = parse_all()
     df.to_parquet(OUTPUT, index=False)
     print(f"Wrote {len(df):,} messages from {df.conversation_id.nunique():,} conversations to {OUTPUT}")
-    print(f"Time range (UTC): {df.create_time.min()} -> {df.create_time.max()}")
+    print(f"Analysis days: {df.day.min().date()} -> {df.day.max().date()} ({df.day.nunique()} days with messages)")
     print(df.groupby(["role", "content_type"]).size().rename("messages").to_string())
 
 
