@@ -44,22 +44,30 @@ CODE_LINE = re.compile(
     r"|[;{}]\s*$",
     FLAGS,
 )
+# Turkish adds suffixes to a stem ("matris" -> "matrisin", "ödev" -> "ödevim"), so
+# Turkish stems match with any ending (\w*). English words allow only a plural "s",
+# because open endings cause false hits ("bug" would match Turkish "bugün" = today,
+# "exam" would match "example"). "ders" matches any ending except "dersen"/"dersem" ("if you/I say").
 SIGNALS = {
     "debug": re.compile(
-        r"\b(?:error|exception|traceback|stack ?trace|bug|debug|segmentation fault|undefined|"
-        r"nullpointer|syntaxerror|typeerror|valueerror|keyerror|indexerror|does not work|doesn'?t work|"
-        r"not working|hata|hatası|çalışmıyor|calismiyor|düzelt|duzelt)\b",
+        r"\b(?:errors?|\w+error|exceptions?|traceback|stack ?trace|bugs?|debug\w*|segmentation fault|"
+        r"undefined|nullpointer\w*|does not work|doesn'?t work|not working|"
+        r"hata\w*|çalışmıyor\w*|calismiyor\w*|düzelt\w*|duzelt\w*)\b",
         FLAGS,
     ),
     "math": re.compile(
         r"(?:\$[^$\n]+\$|\\(?:frac|int|sum|sqrt|lim|partial|cdot|begin\{)|[∫∑√∂≤≥≠∞]|"
-        r"\b(?:integral|derivative|türev|turev|limit|matrix|matris|eigen\w*|probability|olasılık|olasilik|"
-        r"variance|varyans|proof|ispat|theorem|teorem|lemma|equation|denklem|regression|regresyon)\b)",
+        r"\b(?:integrals?|derivatives?|limits?|matrix|matrices|eigen\w*|probabilit(?:y|ies)|variance|"
+        r"proofs?|theorems?|lemmas?|equations?|regressions?|"
+        r"integral\w*|türev\w*|turev\w*|limit\w*|matris\w*|özdeğer\w*|olasılık\w*|olasilik\w*|"
+        r"varyans\w*|ispat\w*|teorem\w*|denklem\w*|regresyon\w*)\b)",
         FLAGS,
     ),
     "academic": re.compile(
-        r"(?:\b(?:homework|assignment|hw ?\d|quiz|midterm|final exam|exam|recitation|lecture|syllabus|"
-        r"ödev|odev|vize|sınav|sinav|ders)\b|\b[A-Z]{2,4} ?\d{3}\b)",
+        r"(?:\b(?:homeworks?|assignments?|hw ?\d|quiz(?:zes)?|midterms?|final exams?|exams?|"
+        r"recitations?|lectures?|syllabus|"
+        r"ödev\w*|odev\w*|vize\w*|sınav\w*|sinav\w*|ders(?!e[nm]\b)\w*)\b"
+        r"|\b[A-Z]{2,4} ?\d{3}\b)",
         re.MULTILINE,
     ),
 }
