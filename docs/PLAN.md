@@ -21,7 +21,7 @@ Kesin sonuçlar analiz pipeline'ından gelecek; aşağıdakiler yalnızca yön g
 |---|---|---|---|
 | H1 | Yük ↑ → kahve ↑ | ρ = +0.39; ay + gün sabitken +0.34; kampüs dışı günlerde +0.28 | güçlü |
 | H2 | Yük ↑ → TikTok ↓ | Giriş: −0.13 (ana), izleme: −0.16 (detay), ay + gün sabitken | zayıf ama tutarlı |
-| H3 | Adım, kulaklık yükle ilişkili | Adım ≈ −0.08, kulaklık ≈ 0 | büyük ihtimalle ilişkisiz (bu da bir sonuç) |
+| H3 | Adım, kulaklık, müzik yükle ilişkili | Adım ≈ −0.08, kulaklık ≈ 0; Spotify toplam −0.07, bilgisayar +0.09, telefon −0.12, skip +0.08 | çoğu ilişkisiz (bu da bir sonuç); Spotify'da "ne kadar değil, nerede dinlediğim" zayıf bir sinyal |
 | H4 | İlişkiler dönemler arasında sürüyor | Henüz test edilmedi | 28 Ara |
 | H5 | Alışkanlıklar yoğun günü takvimden iyi tahmin eder | AUC: takvim ≈ 0.50 → + dünkü yük ≈ 0.75 → + alışkanlıklar ≈ 0.80 | umut verici |
 
@@ -32,6 +32,7 @@ Kesin sonuçlar analiz pipeline'ından gelecek; aşağıdakiler yalnızca yön g
 ChatGPT yük      ████████████████████████████████████████████████████████
 Kahve            ████████████████████████████████████████████████████████
 Adım/kulaklık    ████████████████████████████████████████████████████████
+Spotify          ████████████████████████████████████████████████████████
 TikTok giriş     ████████████████████████████████████████████████████████
 TikTok izleme                                     ███████████████████████
                      |<------------ ANA PENCERE (425 gün) ------------->|
@@ -50,6 +51,7 @@ TikTok izleme                                     ██████████
 | TikTok | `tiktok/user_data_tiktok.json` | giriş sayısı (ana); izlenen video, gece oranı (detay) |
 | Apple Health | `apple_health/.../export.xml` | adım, kulaklık dakikası, ortalama dB |
 | Starbucks | `starbucks/Starbucks-veri.xlsx` | kahve sayısı, kampüs kahvesi, ilk kahve saati |
+| Spotify | `spotify/.../Streaming_History_Audio_*.json` (2023-03 → 2026-12-14) | **önceden seçilmiş iki ölçü:** bilgisayar / telefon dinleme dakikası, skip oranı. IP alanı hiç okunmaz. |
 
 ## 3. Kararlar
 - Health'teki eski cihaz kayıtları Eren'in eski telefonuna ait → Health verisinin tamamı kullanılır; cihaz geçişi (2026-06-23) dönem ayrımı olarak ele alınır.
@@ -109,21 +111,24 @@ docs/                           PLAN, methodology, data_dictionary, findings, in
 2. `src/health_parse.py` — `Avoid double-counting steps across devices`
 3. `src/health_parse.py` — `Compute daily headphone minutes and energy-averaged dB`
 
-**20 Ara Paz — Starbucks ve birleştirme**
+**20 Ara Paz — Starbucks ve Spotify**
 1. `src/starbucks_parse.py` — `Parse Starbucks coffee events with campus flag and first-coffee time`
-2. `src/build_daily.py` — `Merge all sources into one daily table with coverage flags`
-3. `src/build_daily.py`, `figures/coverage.png` — `Add source coverage chart`
+2. `src/spotify_parse.py` — `Parse Spotify streaming history into a play table (no IP field)`
+3. `src/spotify_parse.py` — `Add daily listening minutes by device (PC vs phone) and skip rate`
+4. `src/validate_spotify.py` — `Check Spotify coverage and agreement with Health headphone time`
+
+**21 Ara Pzt — Birleştirme**
+1. `src/build_daily.py` — `Merge all sources into one daily table with coverage flags`
+2. `src/build_daily.py`, `figures/coverage.png` — `Add source coverage chart`
+3. `data/calendar.csv` — `Add academic calendar (terms, finals, breaks)`
+4. `src/build_daily.py` — `Label days by window, term period and device`
 
 ### Faz 2 — Doğrulama ve keşif
-**21 Ara Pzt**
-1. `src/validate.py` — `Add range and duplicate checks for the daily table`
-2. `data/calendar.csv` — `Add academic calendar (terms, finals, breaks)`
-3. `src/build_daily.py` — `Label days by window, term period and device`
-
 **22 Ara Sal**
-1. `notebooks/02_eda.ipynb` — `Explore distributions and time series`
-2. `figures/adoption.png` — `Add ChatGPT adoption chart (2024–2026)`
-3. `figures/weekday.png` — `Add weekday profile of load and habits`
+1. `src/validate.py` — `Add range and duplicate checks for the daily table`
+2. `notebooks/02_eda.ipynb` — `Explore distributions and time series`
+3. `figures/adoption.png` — `Add ChatGPT adoption chart (2024–2026)`
+4. `figures/weekday.png` — `Add weekday profile of load and habits`
 
 **23 Ara Çar**
 1. `figures/calendar_heatmap.png` — `Add calendar heatmap of daily cognitive load`
@@ -180,7 +185,7 @@ docs/                           PLAN, methodology, data_dictionary, findings, in
 3. `README.md` — `Add coffee finding to README`
 
 **2 Oca Cmt**
-1. `README.md` — `Add TikTok, steps and stability findings to README`
+1. `README.md` — `Add TikTok, steps, music and stability findings to README`
 2. `README.md` — `Add ML section to README`
 3. `README.md` — `Add limitations section`
 
@@ -222,12 +227,12 @@ Repoyu açan biri 30 saniyede ana fikri, 5 dakikada bütün hikâyeyi almalı.
 1. Başlık, tek cümlelik soru, kapak grafiği (takvim ısı haritası)
 2. **TL;DR:** ana iddia, sayılarla üç madde
 3. Fikir: neden "ne kadar kullandım" değil, "ne kadar zorlandım"
-4. Veri: 4 kaynak, zaman çizelgesi, gizlilik notu
+4. Veri: 5 kaynak, zaman çizelgesi, gizlilik notu
 5. Bilişsel yük indeksi: bileşen diyagramı
 6. Bulgular, her biri tek grafik + iki cümle:
    - Kahve (H1): ham → kontrollü korelasyon grafiği
    - TikTok (H2): giriş ve izleme aynı yönü gösteriyor
-   - Adım ve kulaklık (H3): ilişki yok, forest plot
+   - Adım, kulaklık ve müzik (H3): çoğu ilişkisiz, forest plot; Spotify kulaklık ölçümünü doğruluyor (ρ ≈ 0.53)
    - Dönemler (H4) ve yöntem duyarlılığı: specification curve
 7. ML (H5): AUC merdiveni + gün tipleri
 8. Sınırlamalar: n=1, nedensellik yok, giriş sayısı yalnızca bir gösterge, ölçüm hataları
