@@ -1,0 +1,123 @@
+"""A transparent, local difficulty score for my ChatGPT messages.
+
+The question is not only "how much did I use ChatGPT?" but "how hard was the
+work?". Every user message is checked for four signals with simple keyword and
+pattern rules, in English and Turkish:
+
+  code      a code block or several code-like lines
+  debug     an error, a traceback or "it does not work"
+  math      LaTeX, math symbols or math vocabulary
+  academic  homework, exam or course vocabulary, or a course code
+
+`difficulty` is the number of signals present (0–4). No message text leaves
+the machine: there is no model or API call, so every score can be traced back
+to a rule in this file.
+
+Daily outputs:
+  mean_difficulty               average score of my messages that day
+  hard_message_share            share of my messages with at least one signal
+  difficulty_weighted_minutes   active minutes, each session weighted by
+                                (1 + its mean difficulty), so an hour of
+                                debugging counts more than an hour of chat
+
+Usage:
+    python -m src.difficulty
+"""
+from __future__ import annotations
+
+import re
+
+import pandas as pd
+
+from src.chatgpt_features import TAIL_MINUTES, assign_sessions
+from src.chatgpt_parse import OUTPUT as MESSAGES
+from src.paths import INTERIM, ensure_dirs
+
+DAILY_DIFFICULTY = INTERIM / "chatgpt_daily_difficulty.parquet"
+
+FLAGS = re.IGNORECASE | re.MULTILINE
+
+# Lines that look like source code: keywords at line start, or lines ending in ; { }
+CODE_LINE = re.compile(
+    r"^\s*(def |class |import |from \S+ import|#include|public |private |return\b|"
+    r"for\s*\(|while\s*\(|if\s*\(|SELECT |INSERT |CREATE TABLE|const |let |var |function\b)"
+    r"|[;{}]\s*$",
+    FLAGS,
+)
+SIGNALS = {
+    "debug": re.compile(
+        r"\b(?:error|exception|traceback|stack ?trace|bug|debug|segmentation fault|undefined|"
+        r"nullpointer|syntaxerror|typeerror|valueerror|keyerror|indexerror|does not work|doesn'?t work|"
+        r"not working|hata|hatası|çalışmıyor|calismiyor|düzelt|duzelt)\b",
+        FLAGS,
+    ),
+    "math": re.compile(
+        r"(?:\$[^$\n]+\$|\\(?:frac|int|sum|sqrt|lim|partial|cdot|begin\{)|[∫∑√∂≤≥≠∞]|"
+        r"\b(?:integral|derivative|türev|turev|limit|matrix|matris|eigen\w*|probability|olasılık|olasilik|"
+        r"variance|varyans|proof|ispat|theorem|teorem|lemma|equation|denklem|regression|regresyon)\b)",
+        FLAGS,
+    ),
+    "academic": re.compile(
+        r"(?:\b(?:homework|assignment|hw ?\d|quiz|midterm|final exam|exam|recitation|lecture|syllabus|"
+        r"ödev|odev|vize|sınav|sinav|ders)\b|\b[A-Z]{2,4} ?\d{3}\b)",
+        re.MULTILINE,
+    ),
+}
+SIGNAL_NAMES = ["code", "debug", "math", "academic"]
+
+
+def message_signals(text: pd.Series, n_code_blocks: pd.Series) -> pd.DataFrame:
+    """One boolean column per signal, plus `difficulty` (0–4)."""
+    text = text.fillna("")
+    out = pd.DataFrame(index=text.index)
+    code_lines = text.map(lambda t: len(CODE_LINE.findall(t)))
+    out["code"] = (n_code_blocks > 0) | (code_lines >= 3)
+    for name, pattern in SIGNALS.items():
+        out[name] = text.str.contains(pattern)
+    out["difficulty"] = out[SIGNAL_NAMES].sum(axis=1)
+    return out
+
+
+def score_messages(messages: pd.DataFrame) -> pd.DataFrame:
+    """My messages with signals, difficulty and session id."""
+    m = assign_sessions(messages)
+    user = m[m.role == "user"].copy()
+    return user.join(message_signals(user.text, user.n_code_blocks))
+
+
+def daily_difficulty(messages: pd.DataFrame, tail_minutes: float = TAIL_MINUTES) -> pd.DataFrame:
+    """Daily difficulty features (days without messages are left out; callers reindex)."""
+    m = assign_sessions(messages)
+    scored = score_messages(messages)
+
+    span = m.groupby("session_id").create_time.agg(lambda t: (t.max() - t.min()).total_seconds() / 60)
+    sessions = pd.DataFrame({
+        "day": m.groupby("session_id").day.first(),
+        "minutes": span + tail_minutes,
+        "mean_difficulty": scored.groupby("session_id").difficulty.mean(),
+    }).fillna({"mean_difficulty": 0})
+    sessions["weighted"] = sessions.minutes * (1 + sessions.mean_difficulty)
+
+    daily = scored.groupby("day").agg(
+        mean_difficulty=("difficulty", "mean"),
+        hard_message_share=("difficulty", lambda d: (d > 0).mean()),
+        **{f"{s}_messages": (s, "sum") for s in SIGNAL_NAMES},
+    )
+    daily["difficulty_weighted_minutes"] = sessions.groupby("day").weighted.sum()
+    return daily
+
+
+def main() -> None:
+    ensure_dirs()
+    messages = pd.read_parquet(MESSAGES)
+    scored = score_messages(messages)
+    daily = daily_difficulty(messages)
+    daily.to_parquet(DAILY_DIFFICULTY)
+    print(f"Scored {len(scored):,} user messages; wrote {len(daily):,} days to {DAILY_DIFFICULTY}")
+    print("Share of my messages with each signal:")
+    print(scored[SIGNAL_NAMES].mean().map("{:.1%}".format).to_string())
+    print("Difficulty distribution:", scored.difficulty.value_counts().sort_index().to_dict())
+
+
+if __name__ == "__main__":
+    main()

@@ -52,19 +52,25 @@ def session_messages(messages: pd.DataFrame) -> pd.DataFrame:
     return messages.loc[keep].sort_values("create_time")
 
 
+def assign_sessions(messages: pd.DataFrame, gap_minutes: float = SESSION_GAP_MINUTES) -> pd.DataFrame:
+    """Session messages with a `session_id` column.
+
+    Sessions never cross an analysis-day boundary, so each belongs to exactly one day.
+    """
+    m = session_messages(messages).copy()
+    gap = m.groupby("day").create_time.diff()
+    new_session = gap.isna() | (gap > pd.Timedelta(minutes=gap_minutes))
+    m["session_id"] = new_session.cumsum()
+    return m
+
+
 def sessionize(
     messages: pd.DataFrame,
     gap_minutes: float = SESSION_GAP_MINUTES,
     tail_minutes: float = TAIL_MINUTES,
 ) -> pd.DataFrame:
-    """Group messages into sessions, one row per session.
-
-    Sessions never cross an analysis-day boundary, so each belongs to exactly one day.
-    """
-    m = session_messages(messages)[["day", "create_time", "role"]].copy()
-    gap = m.groupby("day").create_time.diff()
-    new_session = gap.isna() | (gap > pd.Timedelta(minutes=gap_minutes))
-    m["session_id"] = new_session.cumsum()
+    """Group messages into sessions, one row per session."""
+    m = assign_sessions(messages, gap_minutes)
 
     sessions = m.groupby("session_id").agg(
         day=("day", "first"),
