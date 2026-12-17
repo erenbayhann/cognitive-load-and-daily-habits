@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.load_index import COMPONENTS, build_index, load_components
+from src.load_index import COMPONENTS, VARIANTS, build_index, load_components, pca_weights
 
 
 def components(values):
@@ -41,3 +41,18 @@ def test_missing_difficulty_day_counts_as_zero():
     difficulty = pd.DataFrame({"difficulty_weighted_minutes": [4.0]}, index=days[:1])
     out = load_components(features, difficulty)
     assert out.difficulty_weighted_minutes.tolist() == [4.0, 0.0]
+
+
+def test_pca_weights_are_positive_when_components_agree():
+    z = pd.DataFrame({"a": [1.0, 2, 3, 4], "b": [2.0, 1, 4, 3], "c": [1.0, 3, 2, 4]})
+    w = pca_weights(z)
+    assert (w > 0).all()
+    assert (w ** 2).sum() == pytest.approx(1)
+
+
+def test_variants_are_standardized_and_rank_like_the_index():
+    out = build_index(components([0, 3, 10, 40, 200]), "2026-01-01", "2026-01-05")
+    for v in VARIANTS:
+        assert out[v].mean() == pytest.approx(0)
+        assert out[v].std() == pytest.approx(1)
+        assert out[v].corr(out.load_index, method="spearman") == pytest.approx(1)

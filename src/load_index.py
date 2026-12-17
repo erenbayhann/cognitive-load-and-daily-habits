@@ -18,6 +18,15 @@ deviation busier than my average day in that window.
 Days without any ChatGPT use are real zeros, not missing data, so they stay in
 and get the lowest index value.
 
+Robustness variants
+-------------------
+Equal weights are a choice, so three alternatives are built next to the main
+index; a finding that holds for only one of them is reported as fragile.
+
+  load_pca   first principal component of the z-scores (data-chosen weights)
+  load_time  active minutes alone (no message, text or difficulty information)
+  load_rank  mean percentile rank of the raw components (no log, no z-scores)
+
 Usage:
     python -m src.load_index
 """
@@ -44,6 +53,7 @@ COMPONENTS = [
     "conversations_active",
     "difficulty_weighted_minutes",
 ]
+VARIANTS = ["load_pca", "load_time", "load_rank"]
 
 
 def load_components(features: pd.DataFrame, difficulty: pd.DataFrame) -> pd.DataFrame:
@@ -58,14 +68,34 @@ def standardize(components: pd.DataFrame) -> pd.DataFrame:
     return (logged - logged.mean()) / logged.std()
 
 
+def pca_weights(z: pd.DataFrame) -> pd.Series:
+    """Loadings of the first principal component, signed so they sum to a positive number."""
+    eigenvalues, eigenvectors = np.linalg.eigh(z.corr().to_numpy())
+    first = eigenvectors[:, np.argmax(eigenvalues)]
+    if first.sum() < 0:
+        first = -first
+    return pd.Series(first, index=z.columns)
+
+
+def variants(components: pd.DataFrame, z: pd.DataFrame) -> pd.DataFrame:
+    """Alternative indices, each rescaled to mean 0 and standard deviation 1."""
+    out = pd.DataFrame({
+        "load_pca": z @ pca_weights(z),
+        "load_time": z["active_minutes"],
+        "load_rank": components.rank(pct=True).mean(axis=1),
+    })
+    return (out - out.mean()) / out.std()
+
+
 def build_index(components: pd.DataFrame, start=MAIN_START, end=MAIN_END) -> pd.DataFrame:
-    """Z-scored components and `load_index` (their mean) for days in [start, end]."""
+    """Z-scored components, `load_index` (their mean) and variants for days in [start, end]."""
     window = components.loc[start:end]
     if window.empty:
         raise ValueError(f"no days between {start:%Y-%m-%d} and {end:%Y-%m-%d}")
-    z = standardize(window).add_prefix("z_")
-    z["load_index"] = z.mean(axis=1)
-    return window.join(z)
+    z = standardize(window)
+    out = window.join(z.add_prefix("z_"))
+    out["load_index"] = z.mean(axis=1)
+    return out.join(variants(window, z))
 
 
 def main() -> None:
@@ -81,6 +111,10 @@ def main() -> None:
     print("Correlation of each component with the index (Spearman):")
     print(index[COMPONENTS].corrwith(index.load_index, method="spearman").round(2).to_string())
     print(index.load_index.describe().round(2).to_string())
+    z = index[[f"z_{c}" for c in COMPONENTS]]
+    print("PCA weights:", pca_weights(z).round(2).to_dict())
+    print("Agreement between index variants (Spearman):")
+    print(index[["load_index", *VARIANTS]].corr(method="spearman").round(3).to_string())
 
 
 if __name__ == "__main__":
