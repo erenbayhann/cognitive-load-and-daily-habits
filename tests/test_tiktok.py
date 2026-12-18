@@ -1,7 +1,9 @@
 """Unit tests for the TikTok parser, on a hand-made export only."""
 import pandas as pd
 
-from src.tiktok_parse import build_daily, event_times
+import numpy as np
+
+from src.tiktok_parse import build_daily, event_times, timezone_check
 
 
 def export(logins, videos):
@@ -39,6 +41,21 @@ def test_zero_inside_coverage_missing_outside():
     assert daily.loc["2026-01-03", "tiktok_videos"] == 1
 
 
-def test_only_counts_are_kept():
+def test_only_counts_and_shares_are_kept():
     daily = build_daily(export(["2026-01-01 12:00:00"], ["2026-01-01 12:00:00"]))
-    assert list(daily.columns) == ["tiktok_logins", "tiktok_videos"]
+    assert list(daily.columns) == [
+        "tiktok_logins", "tiktok_night_login_share", "tiktok_videos", "tiktok_night_video_share"]
+
+
+def test_night_share_belongs_to_the_evening_before():
+    # Istanbul times: 1 Jan 20:00 and 2 Jan 02:00 (night) are both the 1 Jan analysis day
+    daily = build_daily(export([], ["2026-01-01 17:00:00", "2026-01-01 23:00:00"]))
+    assert daily.loc["2026-01-01", "tiktok_night_video_share"] == 0.5
+
+
+def test_timezone_check_finds_a_known_shift():
+    rng = np.random.default_rng(0)
+    local = pd.Series(pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 30 * 24, 400), unit="h"))
+    written_in_utc = local - pd.Timedelta(hours=3)
+    overlap = timezone_check(written_in_utc, local)
+    assert overlap.idxmax() == 3
