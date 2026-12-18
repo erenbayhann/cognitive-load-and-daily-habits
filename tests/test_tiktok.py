@@ -59,3 +59,23 @@ def test_timezone_check_finds_a_known_shift():
     written_in_utc = local - pd.Timedelta(hours=3)
     overlap = timezone_check(written_in_utc, local)
     assert overlap.idxmax() == 3
+
+
+def test_month_and_weekday_means_are_removed():
+    from src.validate_tiktok import remove_month_weekday_means
+    days = pd.date_range("2026-01-01", "2026-03-31", freq="D")
+    month_level = pd.Series(days.month * 10.0, index=days)
+    weekday_rhythm = pd.Series((days.dayofweek >= 5) * 5.0, index=days)
+    out = remove_month_weekday_means(month_level + weekday_rhythm)
+    assert out.abs().max() < 1.0  # only small leftovers from months with uneven weekdays
+
+
+def test_proxy_check_fails_when_logins_do_not_track_videos():
+    from src.validate_tiktok import proxy_checks
+    days = pd.date_range("2026-06-01", periods=60, freq="D")
+    rng = np.random.default_rng(1)
+    daily = pd.DataFrame({
+        "tiktok_logins": rng.integers(10, 50, 60), "tiktok_videos": rng.integers(100, 500, 60),
+        "tiktok_night_login_share": rng.random(60), "tiktok_night_video_share": rng.random(60)}, index=days)
+    rho_check = proxy_checks(daily)[1]
+    assert rho_check.level == "FAIL" and not rho_check.ok
