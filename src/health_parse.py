@@ -12,6 +12,17 @@ kept. Source names are device names, which can contain people's names, so they
 are never stored: each source is replaced by a neutral label (`source_1`,
 `source_2`, ...) in order of first appearance in the file.
 
+Steps from more than one device
+-------------------------------
+When two devices (say a phone and a watch, or an old and a new phone during a
+switch) both record steps in the same hour, a plain sum counts those steps
+twice. Apple Health avoids this by counting one source at a time (by a device
+priority set in the app); here, for every clock hour, only the source with the
+most steps in that hour is kept. Exact duplicate records (same source, times
+and value) are dropped first. In the main window every day has a single source,
+so the only change there is one duplicate record; the rule matters for a few
+older days and protects against future exports.
+
 Times carry their own UTC offset in the export; they are converted to Istanbul
 time and mapped to the same 05:00 analysis day as the other sources, by the
 record's start time.
@@ -61,10 +72,24 @@ def parse_records(rows) -> pd.DataFrame:
     return df
 
 
+def hourly_steps(records: pd.DataFrame) -> pd.DataFrame:
+    """Steps per clock hour, keeping one source per hour (the one with the most steps)."""
+    steps = records[records.kind == "steps"].drop_duplicates(["source", "start", "end", "value"])
+    per_source = (steps.assign(hour=steps.start.dt.floor("h"))
+                  .groupby(["hour", "source"], as_index=False)
+                  .agg(steps=("value", "sum"), day=("day", "first")))
+    best = per_source.sort_values(["hour", "steps"], ascending=[True, False]).drop_duplicates("hour")
+    return best.reset_index(drop=True)
+
+
 def daily_steps(records: pd.DataFrame) -> pd.Series:
-    """Raw sum of step records per analysis day, over all sources."""
-    steps = records[records.kind == "steps"]
-    return steps.groupby("day").value.sum().rename("steps")
+    """Steps per analysis day without counting the same hour twice across devices."""
+    return hourly_steps(records).groupby("day").steps.sum().rename("steps")
+
+
+def raw_daily_steps(records: pd.DataFrame) -> pd.Series:
+    """Plain sum of all step records per day, kept only to show what deduplication removed."""
+    return records[records.kind == "steps"].groupby("day").value.sum().rename("steps_raw")
 
 
 def main() -> None:
@@ -78,6 +103,10 @@ def main() -> None:
         records=("value", "size"), first_day=("day", "min"), last_day=("day", "max"))
     print(summary.to_string())
     print(f"Wrote {len(steps):,} days of steps to {DAILY_STEPS} (median {steps.median():,.0f}/day)")
+    raw = raw_daily_steps(records)
+    removed = (raw - steps).loc[lambda d: d > 0]
+    print(f"Deduplication removed {removed.sum():,.0f} steps on {len(removed)} days "
+          f"({removed.sum() / raw.sum():.2%} of all steps)")
 
 
 if __name__ == "__main__":

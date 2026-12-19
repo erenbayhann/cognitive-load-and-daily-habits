@@ -41,3 +41,18 @@ def test_times_use_their_offset_and_the_analysis_day():
 def test_daily_steps_sum_records_and_ignore_headphones():
     df = parse_records([row(value="100"), row(value="50"), row(kind="headphone_db", value="70")])
     assert daily_steps(df).to_dict() == {pd.Timestamp("2026-01-01"): 150}
+
+
+def test_same_hour_on_two_devices_counts_once():
+    df = parse_records([
+        row(source="Old phone", start="2026-01-01 10:10:00 +0300", value="300"),
+        row(source="New phone", start="2026-01-01 10:20:00 +0300", value="250"),
+        row(source="New phone", start="2026-01-01 11:00:00 +0300", value="40"),
+    ])
+    # 10:00-11:00 keeps only the device with more steps (300); 11:00 has one device
+    assert daily_steps(df).iloc[0] == 340
+
+
+def test_exact_duplicate_records_count_once():
+    df = parse_records([row(value="100"), row(value="100")])
+    assert daily_steps(df).iloc[0] == 100
