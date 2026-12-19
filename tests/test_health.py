@@ -1,5 +1,6 @@
 """Unit tests for the Apple Health parser, on hand-made records and a tiny XML file."""
 import pandas as pd
+import pytest
 
 from src.health_parse import daily_steps, iter_records, parse_records
 
@@ -56,3 +57,32 @@ def test_same_hour_on_two_devices_counts_once():
 def test_exact_duplicate_records_count_once():
     df = parse_records([row(value="100"), row(value="100")])
     assert daily_steps(df).iloc[0] == 100
+
+
+def test_overlapping_intervals_are_counted_once():
+    from src.health_parse import union_minutes
+    t = lambda m: pd.Timestamp("2026-01-01 10:00") + pd.Timedelta(minutes=m)
+    starts = pd.Series([t(0), t(5), t(30)])
+    ends = pd.Series([t(10), t(15), t(40)])
+    assert union_minutes(starts, ends) == 25  # 10:00-10:15 and 10:30-10:40
+
+
+def test_decibels_are_averaged_as_energy():
+    import numpy as np
+    from src.health_parse import energy_mean_db
+    # equal time at 60 and 70 dB: energy mean is 67.4 dB, not the plain mean of 65
+    assert energy_mean_db(pd.Series([60.0, 70.0]), pd.Series([1.0, 1.0])) == pytest.approx(67.40, abs=0.01)
+    assert np.isnan(energy_mean_db(pd.Series([70.0]), pd.Series([0.0])))
+
+
+def test_days_without_headphone_records_are_zero_minutes():
+    from src.health_parse import daily_headphones
+    hp = lambda start, end: ("headphone_db", "A", start, end, "70")
+    df = parse_records([
+        hp("2026-01-01 10:00:00 +0300", "2026-01-01 10:30:00 +0300"),
+        hp("2026-01-03 10:00:00 +0300", "2026-01-03 10:10:00 +0300"),
+    ])
+    daily = daily_headphones(df)
+    assert daily.headphone_minutes.tolist() == [30, 0, 10]
+    assert pd.isna(daily.loc["2026-01-02", "headphone_db"])
+    assert daily.loc["2026-01-01", "headphone_db"] == pytest.approx(70)

@@ -23,6 +23,25 @@ and value) are dropped first. In the main window every day has a single source,
 so the only change there is one duplicate record; the rule matters for a few
 older days and protects against future exports.
 
+Headphone audio
+---------------
+Each headphone record is an interval with one average sound level (dBA). The
+phone writes these whenever Apple-compatible headphones play audio, so:
+
+  headphone_minutes   length of the union of the day's intervals (records
+                      overlap, so a plain sum would count some minutes twice)
+  headphone_db        energy-averaged level of the day: decibels are
+                      logarithmic, so levels are averaged as sound energy
+                      10^(dB/10), weighted by each interval's length, and turned
+                      back into dB. A plain mean of dB values would understate
+                      loud periods. Empty on days without headphone use.
+
+A day without any headphone record counts as 0 minutes. That is not the same as
+"no audio": on such days I still listened to some Spotify on the phone (median
+18 minutes, against 63 on days with records), presumably through the speaker or
+headphones that do not report to Health. The measure is "time with headphones
+that report to Health".
+
 Times carry their own UTC offset in the export; they are converted to Istanbul
 time and mapped to the same 05:00 analysis day as the other sources, by the
 record's start time.
@@ -35,13 +54,14 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src.paths import INTERIM, RAW_HEALTH, TIMEZONE, ensure_dirs
 from src.timeutils import analysis_day
 
 RECORDS = INTERIM / "health_records.parquet"
-DAILY_STEPS = INTERIM / "health_daily_steps.parquet"
+DAILY = INTERIM / "health_daily.parquet"
 
 TYPES = {
     "HKQuantityTypeIdentifierStepCount": "steps",
@@ -92,21 +112,67 @@ def raw_daily_steps(records: pd.DataFrame) -> pd.Series:
     return records[records.kind == "steps"].groupby("day").value.sum().rename("steps_raw")
 
 
+def union_minutes(starts: pd.Series, ends: pd.Series) -> float:
+    """Total minutes covered by a set of possibly overlapping intervals."""
+    total, cur_start, cur_end = pd.Timedelta(0), None, None
+    for start, end in sorted(zip(starts, ends)):
+        if cur_end is None or start > cur_end:
+            if cur_end is not None:
+                total += cur_end - cur_start
+            cur_start, cur_end = start, end
+        else:
+            cur_end = max(cur_end, end)
+    if cur_end is not None:
+        total += cur_end - cur_start
+    return total.total_seconds() / 60
+
+
+def energy_mean_db(db: pd.Series, seconds: pd.Series) -> float:
+    """Duration-weighted mean of sound energy, in dB; NaN if no time is covered."""
+    if seconds.sum() <= 0:
+        return np.nan
+    return 10 * np.log10(np.average(10 ** (db / 10), weights=seconds))
+
+
+def daily_headphones(records: pd.DataFrame) -> pd.DataFrame:
+    """Headphone minutes and energy-averaged dB per day; 0 minutes on days without records."""
+    hp = records[records.kind == "headphone_db"].drop_duplicates(["source", "start", "end", "value"])
+    hp = hp.assign(seconds=(hp.end - hp.start).dt.total_seconds())
+    daily = hp.groupby("day").apply(lambda g: pd.Series({
+        "headphone_minutes": union_minutes(g.start, g.end),
+        "headphone_db": energy_mean_db(g.value, g.seconds),
+    }), include_groups=False)
+    days = pd.date_range(daily.index.min(), daily.index.max(), freq="D", name="day")
+    daily = daily.reindex(days)
+    daily["headphone_minutes"] = daily.headphone_minutes.fillna(0)
+    return daily
+
+
+def build_daily(records: pd.DataFrame) -> pd.DataFrame:
+    """Steps and headphone measures, one row per day covered by either."""
+    return daily_steps(records).to_frame().join(daily_headphones(records), how="outer").rename_axis("day")
+
+
 def main() -> None:
     ensure_dirs()
     records = parse_records(iter_records())
     records.to_parquet(RECORDS, index=False)
-    steps = daily_steps(records)
-    steps.to_frame().to_parquet(DAILY_STEPS)
+    daily = build_daily(records)
+    daily.to_parquet(DAILY)
+    steps = daily.steps.dropna()
     print(f"Wrote {len(records):,} records to {RECORDS}")
     summary = records.groupby(["kind", "source"]).agg(
         records=("value", "size"), first_day=("day", "min"), last_day=("day", "max"))
     print(summary.to_string())
-    print(f"Wrote {len(steps):,} days of steps to {DAILY_STEPS} (median {steps.median():,.0f}/day)")
+    print(f"Wrote {len(daily):,} days to {DAILY}; steps median {steps.median():,.0f}/day")
     raw = raw_daily_steps(records)
     removed = (raw - steps).loc[lambda d: d > 0]
     print(f"Deduplication removed {removed.sum():,.0f} steps on {len(removed)} days "
           f"({removed.sum() / raw.sum():.2%} of all steps)")
+    hp = daily.loc[daily.headphone_db.notna()]
+    print(f"Headphones: {len(hp):,} days with use, median {hp.headphone_minutes.median():.0f} min/day, "
+          f"median level {hp.headphone_db.median():.1f} dBA; "
+          f"{int((daily.headphone_minutes == 0).sum()):,} days without use")
 
 
 if __name__ == "__main__":
