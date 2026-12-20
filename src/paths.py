@@ -12,6 +12,7 @@ RAW_CHATGPT = RAW / "chatgpt"
 RAW_TIKTOK = RAW / "tiktok" / "user_data_tiktok.json"
 RAW_HEALTH = RAW / "apple_health" / "apple_health_export" / "export.xml"
 RAW_STARBUCKS = RAW / "starbucks" / "Starbucks-veri.xlsx"
+RAW_SPOTIFY = RAW / "spotify" / "Spotify Extended Streaming History"
 
 CALENDAR = DATA / "calendar.csv"  # hand-written academic calendar, committed
 FIGURES = ROOT / "figures"
