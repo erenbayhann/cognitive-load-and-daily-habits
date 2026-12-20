@@ -79,3 +79,27 @@ def test_skip_rate_counts_next_button_and_needs_enough_songs():
     daily = build_daily(plays_table(rows), min_songs=10)
     assert daily.loc["2026-01-01", "spotify_skip_rate"] == pytest.approx(0.3)
     assert pd.isna(daily.loc["2026-01-02", "spotify_skip_rate"])  # only 3 songs
+
+
+def daily_pair(phone, headphones):
+    import numpy as np
+    days = pd.date_range("2026-01-01", periods=len(phone), freq="D", name="day")
+    spotify = pd.DataFrame({"spotify_phone_minutes": phone, "spotify_pc_minutes": np.random.default_rng(9).uniform(0, 60, len(phone))}, index=days)
+    return spotify, pd.DataFrame({"headphone_minutes": headphones}, index=days)
+
+
+def test_agreement_check_passes_when_phone_listening_tracks_headphones():
+    import numpy as np
+    from src.validate_spotify import agreement_checks
+    rng = np.random.default_rng(2)
+    phone = rng.uniform(0, 120, 60)
+    check = agreement_checks(*daily_pair(phone, phone * 0.9 + rng.normal(0, 5, 60)))[1]
+    assert check.level == "FAIL" and check.ok
+
+
+def test_agreement_check_fails_when_they_are_unrelated():
+    import numpy as np
+    from src.validate_spotify import agreement_checks
+    rng = np.random.default_rng(3)
+    check = agreement_checks(*daily_pair(rng.uniform(0, 120, 60), rng.uniform(0, 120, 60)))[1]
+    assert not check.ok
