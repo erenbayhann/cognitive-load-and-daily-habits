@@ -116,6 +116,7 @@ docs/                           PLAN, methodology, data_dictionary, findings, in
 2. `src/spotify_parse.py` — `Parse Spotify streaming history into a play table (no IP field)`
 3. `src/spotify_parse.py` — `Add daily listening minutes by device (PC vs phone) and skip rate`
 4. `src/validate_spotify.py` — `Check Spotify coverage and agreement with Health headphone time`
+5. `src/chatgpt_music.py` — `Measure how much ChatGPT time has music playing` (ChatGPT oturumlarının ne kadarında müzik çalıyor, aynı günlerin geri kalanıyla karşılaştırmalı)
 
 **21 Ara Pzt — Birleştirme**
 1. `src/build_daily.py` — `Merge all sources into one daily table with coverage flags`
