@@ -52,3 +52,30 @@ def test_device_kind_and_day(folder):
     pc = plays[plays.device == "pc"].iloc[0]
     assert pc.day == pd.Timestamp("2026-01-01")  # 04:20 Istanbul on 2 Jan belongs to 1 Jan
     assert pc.skipped
+
+
+def plays_table(rows):
+    """rows: (day, device, minutes, kind, reason_end)."""
+    return pd.DataFrame(rows, columns=["day", "device", "minutes", "kind", "reason_end"]).assign(
+        day=lambda d: pd.to_datetime(d.day))
+
+
+def test_daily_minutes_by_device_and_zero_days():
+    from src.spotify_parse import build_daily
+    daily = build_daily(plays_table([
+        ("2026-01-01", "phone", 10.0, "song", "trackdone"),
+        ("2026-01-01", "pc", 5.0, "podcast", "endplay"),
+        ("2026-01-03", "pc", 2.0, "song", "trackdone"),
+    ]))
+    assert daily.loc["2026-01-01", ["spotify_minutes", "spotify_phone_minutes", "spotify_pc_minutes"]].tolist() == [15, 10, 5]
+    assert daily.loc["2026-01-02", "spotify_minutes"] == 0
+    assert daily.loc["2026-01-01", "spotify_songs"] == 1  # the podcast is not a song
+
+
+def test_skip_rate_counts_next_button_and_needs_enough_songs():
+    from src.spotify_parse import build_daily
+    rows = [("2026-01-01", "phone", 1.0, "song", "fwdbtn")] * 3 + [("2026-01-01", "phone", 3.0, "song", "trackdone")] * 7
+    rows += [("2026-01-02", "phone", 1.0, "song", "endplay")] * 2 + [("2026-01-02", "phone", 1.0, "song", "fwdbtn")]
+    daily = build_daily(plays_table(rows), min_songs=10)
+    assert daily.loc["2026-01-01", "spotify_skip_rate"] == pytest.approx(0.3)
+    assert pd.isna(daily.loc["2026-01-02", "spotify_skip_rate"])  # only 3 songs

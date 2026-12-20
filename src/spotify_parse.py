@@ -15,6 +15,22 @@ artists, albums, podcasts and audiobooks.
 Only the audio files (`Streaming_History_Audio_*.json`) are used; the video
 files hold a few hundred video-podcast plays.
 
+Daily measures
+--------------
+  spotify_minutes        minutes listened (songs and podcasts)
+  spotify_phone_minutes  of those, on the phone
+  spotify_pc_minutes     of those, on the computer, which is where I study
+  spotify_songs          songs started
+  spotify_skip_rate      share of songs ended with the "next" button; empty on
+                         days with fewer than MIN_SONGS_FOR_SKIP_RATE songs
+
+Spotify's own `skipped` flag is not used for the skip rate: it is also set
+when I stop playback, go back or pick another song (57% of songs), while
+"next" (18%) is the clear case of "I did not want this song now".
+
+Days between the first and last play are covered; a day without plays is a
+real zero.
+
 A play starts `ms_played` before `ts`. Times are converted to Istanbul time and
 each play is given the 05:00 analysis day of its start.
 
@@ -32,6 +48,9 @@ from src.paths import INTERIM, RAW_SPOTIFY, ensure_dirs
 from src.timeutils import analysis_day, to_local
 
 PLAYS = INTERIM / "spotify_plays.parquet"
+DAILY = INTERIM / "spotify_daily.parquet"
+
+MIN_SONGS_FOR_SKIP_RATE = 10  # a rate over a handful of songs is mostly noise
 
 FIELDS = ["ts", "ms_played", "platform", "skipped", "reason_start", "reason_end", "shuffle", "offline"]
 DEVICES = {"ios": "phone", "android": "phone", "windows": "pc", "osx": "pc", "web_player": "pc"}
@@ -77,6 +96,26 @@ def parse_plays(records: list[dict]) -> pd.DataFrame:
     return plays.sort_values("start", kind="stable").reset_index(drop=True)
 
 
+def build_daily(plays: pd.DataFrame, min_songs: int = MIN_SONGS_FOR_SKIP_RATE) -> pd.DataFrame:
+    """Daily listening minutes by device, songs started and skip rate."""
+    minutes = plays.pivot_table(index="day", columns="device", values="minutes", aggfunc="sum", fill_value=0)
+    songs = plays[plays.kind == "song"]
+    daily = pd.DataFrame({
+        "spotify_minutes": plays.groupby("day").minutes.sum(),
+        "spotify_phone_minutes": minutes.get("phone"),
+        "spotify_pc_minutes": minutes.get("pc"),
+        "spotify_songs": songs.groupby("day").size(),
+        "spotify_skip_rate": (songs.reason_end == "fwdbtn").groupby(songs.day).mean(),
+    })
+    days = pd.date_range(plays.day.min(), plays.day.max(), freq="D", name="day")
+    daily = daily.reindex(days)
+    amounts = ["spotify_minutes", "spotify_phone_minutes", "spotify_pc_minutes", "spotify_songs"]
+    daily[amounts] = daily[amounts].fillna(0)
+    daily["spotify_songs"] = daily.spotify_songs.astype(int)
+    daily.loc[daily.spotify_songs < min_songs, "spotify_skip_rate"] = float("nan")
+    return daily
+
+
 def main() -> None:
     ensure_dirs()
     plays = parse_plays(read_records())
@@ -84,6 +123,14 @@ def main() -> None:
     print(f"Wrote {len(plays):,} plays ({plays.start.min():%Y-%m-%d} -> {plays.start.max():%Y-%m-%d}) to {PLAYS}")
     print(plays.groupby("device").minutes.agg(plays="size", hours=lambda m: round(m.sum() / 60)).to_string())
     print(plays.kind.value_counts().to_string())
+    daily = build_daily(plays)
+    daily.to_parquet(DAILY)
+    listened = daily[daily.spotify_minutes > 0]
+    print(f"Wrote {len(daily):,} days to {DAILY}; {len(listened):,} with listening, "
+          f"median {listened.spotify_minutes.median():.0f} min/day, "
+          f"computer share {daily.spotify_pc_minutes.sum() / daily.spotify_minutes.sum():.0%}")
+    rate = daily.spotify_skip_rate.dropna()
+    print(f"Skip rate on {len(rate):,} days with >= {MIN_SONGS_FOR_SKIP_RATE} songs: median {rate.median():.0%}")
 
 
 if __name__ == "__main__":
