@@ -9,6 +9,17 @@ day is missing (NaN), never zero.
 In the main window every source covers every day except the TikTok watch
 history, which only starts in May 2026 (the detail window).
 
+Day labels
+----------
+  window        "main" before the detail window, "detail" from DETAIL_START
+  period        pre_term / classes / finals / break / summer (data/calendar.csv)
+  term          e.g. fall_2025, spring_2026, summer_2026
+  holiday       official holiday that day (calendar), else empty
+  weekday       0 = Monday ... 6 = Sunday; `weekend` for Saturday and Sunday
+  phone         "old" / "new": which phone recorded Health that day. The new
+                phone took over on the first day it recorded steps; device
+                names are never stored, only this switch.
+
 `figures/coverage.png` shows, month by month and for every source, the share
 of days with any activity (darker = more days), grey where a source has no
 data, with the main and detail windows marked. Only monthly shares are drawn.
@@ -31,7 +42,7 @@ from matplotlib.colors import BoundaryNorm, ListedColormap
 from src import chatgpt_features, chatgpt_music, difficulty, health_parse, load_index, spotify_parse, \
     starbucks_parse, tiktok_parse
 from src.load_index import MAIN_END, MAIN_START
-from src.paths import FIGURES, PROCESSED, ensure_dirs
+from src.paths import CALENDAR, FIGURES, PROCESSED, ensure_dirs
 
 DAILY = PROCESSED / "daily.parquet"
 COVERAGE_FIGURE = FIGURES / "coverage.png"
@@ -96,6 +107,38 @@ def merge(tables: dict, start=MAIN_START, end=MAIN_END) -> pd.DataFrame:
         if name in FLAGGED:
             daily[f"has_{name}"] = tables[path][column].reindex(days).notna()
     return daily
+
+
+def read_calendar(path=CALENDAR) -> pd.DataFrame:
+    return pd.read_csv(path, comment="#", parse_dates=["start", "end"])
+
+
+def phone_switch_day(records: pd.DataFrame) -> pd.Timestamp:
+    """First day of steps from the source that recorded the most recent steps."""
+    steps = records[records.kind == "steps"]
+    current = steps.loc[steps.start.idxmax(), "source"]
+    return steps.loc[steps.source == current, "day"].min()
+
+
+def label_days(daily: pd.DataFrame, calendar: pd.DataFrame, switch: pd.Timestamp) -> pd.DataFrame:
+    """Add window, calendar period, term, holiday, weekday and phone labels."""
+    out = daily.copy()
+    days = out.index
+    out["window"] = pd.Series("main", index=days).where(days < DETAIL_START, "detail")
+    out["period"] = pd.Series(pd.NA, index=days, dtype="string")
+    out["term"] = pd.Series(pd.NA, index=days, dtype="string")
+    out["holiday"] = pd.Series(pd.NA, index=days, dtype="string")
+    for row in calendar.itertuples():
+        inside = (days >= row.start) & (days <= row.end)
+        if row.type == "period":
+            out.loc[inside, "period"] = row.name
+            out.loc[inside, "term"] = row.term
+        elif row.type == "holiday":
+            out.loc[inside, "holiday"] = row.name
+    out["weekday"] = days.dayofweek
+    out["weekend"] = days.dayofweek >= 5
+    out["phone"] = pd.Series("old", index=days).where(days < switch, "new")
+    return out
 
 
 def coverage(daily: pd.DataFrame) -> pd.DataFrame:
@@ -169,10 +212,14 @@ def plot_coverage(activity: pd.DataFrame, path=COVERAGE_FIGURE) -> None:
 
 def main() -> None:
     ensure_dirs()
-    daily = merge(read_sources())
+    switch = phone_switch_day(pd.read_parquet(health_parse.RECORDS))
+    daily = label_days(merge(read_sources()), read_calendar(), switch)
     daily.to_parquet(DAILY)
     print(f"Wrote {len(daily):,} days x {daily.shape[1]} columns to {DAILY}")
     print(coverage(daily).to_string())
+    print(f"Phone switch: {switch:%Y-%m-%d}")
+    print("Days per period:", daily.period.value_counts().to_dict())
+    print("Holidays:", int(daily.holiday.notna().sum()), "days; window:", daily.window.value_counts().to_dict())
     plot_coverage(monthly_activity())
     print(f"Wrote {COVERAGE_FIGURE}")
 

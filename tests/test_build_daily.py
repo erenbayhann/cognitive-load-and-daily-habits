@@ -53,3 +53,31 @@ def test_days_outside_a_source_stay_missing():
     daily = merge(sources(), "2025-12-31", DAYS[-1])
     assert pd.isna(daily.loc["2025-12-31", "coffees"])
     assert not daily.loc["2025-12-31", "has_starbucks"]
+
+
+def test_day_labels_from_calendar_window_and_phone():
+    from src.build_daily import label_days
+    days = pd.date_range("2026-05-21", "2026-05-26", name="day")
+    calendar = pd.DataFrame({
+        "type": ["period", "period", "holiday"],
+        "start": pd.to_datetime(["2026-05-01", "2026-05-23", "2026-05-25"]),
+        "end": pd.to_datetime(["2026-05-22", "2026-05-31", "2026-05-26"]),
+        "name": ["classes", "break", "Sacrifice Holiday"], "term": ["spring_2026"] * 3,
+    })
+    out = label_days(pd.DataFrame(index=days), calendar, switch=pd.Timestamp("2026-05-24"))
+    assert out.period.tolist() == ["classes", "classes", "break", "break", "break", "break"]
+    assert out.holiday.notna().tolist() == [False, False, False, False, True, True]
+    assert out.window.tolist() == ["main", "main", "detail", "detail", "detail", "detail"]
+    assert out.phone.tolist() == ["old", "old", "old", "new", "new", "new"]
+    assert out.weekend.tolist() == [False, False, True, True, False, False]  # 23-24 May 2026 is a weekend
+
+
+def test_phone_switch_is_first_day_of_the_latest_source():
+    from src.build_daily import phone_switch_day
+    records = pd.DataFrame({
+        "kind": ["steps", "steps", "steps", "headphone_db"],
+        "source": ["source_2", "source_1", "source_1", "source_3"],
+        "start": pd.to_datetime(["2026-01-01", "2026-02-10", "2026-03-01", "2026-04-01"]),
+        "day": pd.to_datetime(["2026-01-01", "2026-02-10", "2026-03-01", "2026-04-01"]),
+    })
+    assert phone_switch_day(records) == pd.Timestamp("2026-02-10")
