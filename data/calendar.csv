@@ -1,0 +1,28 @@
+# Sabancı University undergraduate academic calendar, 22 Sep 2025 - 16 Jan 2027.
+# Sources: https://www.sabanciuniv.edu/en/academic-calendar?b=2025&c=16&d=en (2025-2026)
+#          https://www.sabanciuniv.edu/en/academic-calendar (2026-2027)
+# type=period rows cover every day without gaps or overlaps; type=holiday rows mark
+# official holidays and can fall inside a period. Dates are inclusive.
+# finals include the make-up exam days. No summer school was taken in 2026.
+type,start,end,name,term,note
+period,2025-09-22,2025-09-28,pre_term,fall_2025,orientation 24-26 Sep
+period,2025-09-29,2026-01-03,classes,fall_2025,first to last day of classes
+period,2026-01-04,2026-01-16,finals,fall_2025,final exams 4-14 Jan; make-ups 14-16 Jan
+period,2026-01-17,2026-02-15,break,winter_2026,between fall and spring
+period,2026-02-16,2026-05-22,classes,spring_2026,first to last day of classes
+period,2026-05-23,2026-05-31,break,spring_2026,between last class and finals; Sacrifice Holiday 25-30 May
+period,2026-06-01,2026-06-13,finals,spring_2026,final exams 1-10 Jun; make-ups 11-13 Jun
+period,2026-06-14,2026-09-27,summer,summer_2026,no summer school
+period,2026-09-28,2026-12-31,classes,fall_2026,first to last day of classes
+period,2027-01-01,2027-01-16,finals,fall_2026,New Year 1 Jan; final exams 4-13 Jan; make-ups 14-16 Jan
+holiday,2025-10-29,2025-10-29,Republic Day,fall_2025,
+holiday,2026-01-01,2026-01-01,New Year,fall_2025,
+holiday,2026-03-19,2026-03-22,Ramadan Holiday,spring_2026,spring break
+holiday,2026-04-23,2026-04-23,National Sovereignty and Children's Day,spring_2026,
+holiday,2026-05-01,2026-05-01,Labour Day,spring_2026,
+holiday,2026-05-19,2026-05-19,Atatürk Youth and Sports Day,spring_2026,
+holiday,2026-05-25,2026-05-30,Sacrifice Holiday,spring_2026,
+holiday,2026-07-15,2026-07-15,Democracy and National Unity Day,summer_2026,
+holiday,2026-08-30,2026-08-30,Victory Day,summer_2026,
+holiday,2026-10-29,2026-10-29,Republic Day,fall_2026,
+holiday,2027-01-01,2027-01-01,New Year,fall_2026,
