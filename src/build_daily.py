@@ -9,6 +9,10 @@ day is missing (NaN), never zero.
 In the main window every source covers every day except the TikTok watch
 history, which only starts in May 2026 (the detail window).
 
+`figures/coverage.png` shows, month by month and for every source, the share
+of days with any activity (darker = more days), grey where a source has no
+data, with the main and detail windows marked. Only monthly shares are drawn.
+
 Usage (after the source modules):
     python -m src.build_daily
 """
@@ -16,14 +20,40 @@ from __future__ import annotations
 
 import sys
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+from matplotlib.colors import BoundaryNorm, ListedColormap
 
 from src import chatgpt_features, chatgpt_music, difficulty, health_parse, load_index, spotify_parse, \
     starbucks_parse, tiktok_parse
 from src.load_index import MAIN_END, MAIN_START
-from src.paths import PROCESSED, ensure_dirs
+from src.paths import FIGURES, PROCESSED, ensure_dirs
 
 DAILY = PROCESSED / "daily.parquet"
+COVERAGE_FIGURE = FIGURES / "coverage.png"
+DETAIL_START = pd.Timestamp("2026-05-23")  # first day of the TikTok watch history
+FIGURE_START = pd.Timestamp("2023-01-01")
+MIN_COVERED_DAYS = 10  # a month with fewer covered days (a source's first or last days) is drawn grey
+
+# Rows of the coverage chart: label, file, column, test for "active that day"
+ACTIVITY = [
+    ("ChatGPT", chatgpt_features.DAILY, "user_messages", lambda v: v > 0),
+    ("TikTok logins", tiktok_parse.DAILY, "tiktok_logins", lambda v: v > 0),
+    ("TikTok watch history", tiktok_parse.DAILY, "tiktok_videos", lambda v: v > 0),
+    ("Steps (Health)", health_parse.DAILY, "steps", lambda v: v > 0),
+    ("Headphones (Health)", health_parse.DAILY, "headphone_minutes", lambda v: v > 0),
+    ("Starbucks coffee", starbucks_parse.DAILY, "coffees", lambda v: v > 0),
+    ("Spotify", spotify_parse.DAILY, "spotify_minutes", lambda v: v > 0),
+]
+# Sequential blue (light -> dark) for the share of active days; grey = no data
+SHARE_BINS = [0, 0.01, 0.25, 0.5, 0.75, 1.0001]
+SHARE_COLORS = ["#cce3fd", "#9dc8f7", "#519ced", "#2370cd", "#0e3d7e"]
+NO_DATA = "#efefef"
+INK, INK_2 = "#191919", "#666666"
 
 # (flag name, module that writes the table, its output file, column that tells coverage)
 SOURCES = [
@@ -81,12 +111,70 @@ def coverage(daily: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
+def monthly_activity(start=FIGURE_START, end=None) -> pd.DataFrame:
+    """Share of covered days with activity, per source (rows) and month (columns); NaN = no data."""
+    rows = {}
+    for label, path, column, active in ACTIVITY:
+        values = pd.read_parquet(path)[column].dropna()
+        values = values.loc[start:end] if end is not None else values.loc[start:]
+        by_month = active(values).groupby(values.index.to_period("M"))
+        share = by_month.mean()
+        rows[label] = share.where(by_month.size() >= MIN_COVERED_DAYS)
+    table = pd.DataFrame(rows).T
+    months = pd.period_range(start, table.columns.max(), freq="M")
+    return table.reindex(columns=months)
+
+
+def plot_coverage(activity: pd.DataFrame, path=COVERAGE_FIGURE) -> None:
+    months = activity.columns
+    fig, ax = plt.subplots(figsize=(12, 3.6), dpi=150)
+    cmap = ListedColormap(SHARE_COLORS)
+    cmap.set_bad(NO_DATA)
+    mesh = ax.pcolormesh(np.ma.masked_invalid(activity.to_numpy(dtype=float)), cmap=cmap,
+                         norm=BoundaryNorm(SHARE_BINS, cmap.N), edgecolors="white", linewidth=1.5)
+
+    def x(day):  # position of a day on the month axis
+        p = pd.Period(day, "M")
+        return months.get_loc(p) + (day.day - 1) / p.days_in_month
+
+    for start, end, name in [(MAIN_START, MAIN_END, "main window"), (DETAIL_START, MAIN_END, "detail window")]:
+        rows = [0, len(activity)] if name == "main window" else [2, 3]
+        ax.add_patch(plt.Rectangle((x(start), rows[0]), x(end) - x(start), rows[1] - rows[0],
+                                   fill=False, edgecolor=INK, linewidth=1.5 if name == "main window" else 1))
+    ax.annotate("main analysis window (425 days)", (x(MAIN_START), 0), xytext=(0, 4),
+                textcoords="offset points", va="bottom", fontsize=8, color=INK, annotation_clip=False)
+
+    ax.set_yticks(np.arange(len(activity)) + 0.5, activity.index, fontsize=9, color=INK)
+    years = [i for i, m in enumerate(months) if m.month == 1]
+    ax.set_xticks(years, [str(months[i].year) for i in years], fontsize=9, color=INK_2)
+    ax.set_xlim(0, len(months))
+    ax.invert_yaxis()
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_title("Which data covers which months: share of days with any activity",
+                 loc="left", fontsize=11, color=INK, pad=18)
+
+    bar = fig.colorbar(mesh, ax=ax, fraction=0.025, pad=0.01, ticks=[0.005, 0.13, 0.375, 0.625, 0.875])
+    bar.ax.set_yticklabels(["0%", "1-25%", "25-50%", "50-75%", "75-100%"], fontsize=8, color=INK_2)
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(length=0)
+    fig.text(0.01, 0.01, "Grey: no data from that source (or under 10 days that month). "
+             "Small box: detail window, from 23 May 2026, with TikTok watch history.",
+             fontsize=8, color=INK_2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = merge(read_sources())
     daily.to_parquet(DAILY)
     print(f"Wrote {len(daily):,} days x {daily.shape[1]} columns to {DAILY}")
     print(coverage(daily).to_string())
+    plot_coverage(monthly_activity())
+    print(f"Wrote {COVERAGE_FIGURE}")
 
 
 if __name__ == "__main__":
