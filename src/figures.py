@@ -4,6 +4,7 @@ Each figure is drawn from tables built by the pipeline and shows only monthly
 or other aggregated values, never single days of personal data.
 
   adoption.png   how ChatGPT went from occasional to daily use (2024-2026)
+  weekday.png    load and habits by day of the week (mean and 95% interval)
 
 Usage:
     python -m src.figures
@@ -16,6 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
+from src.build_daily import DAILY
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
@@ -64,9 +66,47 @@ def adoption(daily: pd.DataFrame, path=FIGURES / "adoption.png") -> None:
     plt.close(fig)
 
 
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+WEEKDAY_MEASURES = {
+    "load_index": "cognitive load index (z)",
+    "coffees": "coffees",
+    "steps": "steps",
+    "tiktok_logins": "TikTok logins",
+    "spotify_minutes": "Spotify minutes",
+    "headphone_minutes": "headphone minutes",
+}
+
+
+def weekday_profile(daily: pd.DataFrame, column: str) -> pd.DataFrame:
+    """Mean and 95% interval (mean +- 1.96 standard errors) per weekday, Monday first."""
+    g = daily.groupby("weekday")[column]
+    out = pd.DataFrame({"mean": g.mean(), "se": g.std() / g.count() ** 0.5})
+    out["low"], out["high"] = out["mean"] - 1.96 * out.se, out["mean"] + 1.96 * out.se
+    return out.reindex(range(7))
+
+
+def weekday(daily: pd.DataFrame, path=FIGURES / "weekday.png") -> None:
+    fig, axes = plt.subplots(2, 3, figsize=(11, 5.8), dpi=150, sharex=True)
+    for ax, (column, label) in zip(axes.flat, WEEKDAY_MEASURES.items()):
+        prof = weekday_profile(daily, column)
+        ax.axvspan(4.5, 6.5, color="#f2f2f2", linewidth=0)
+        ax.errorbar(prof.index, prof["mean"], yerr=[prof["mean"] - prof.low, prof.high - prof["mean"]],
+                    fmt="o", color=BLUE, ecolor=BLUE, elinewidth=1.5, capsize=0, markersize=6)
+        ax.plot(prof.index, prof["mean"], color=BLUE, linewidth=1, alpha=0.5)
+        ax.set_title(label, loc="left", fontsize=9, color=INK)
+        style(ax)
+        ax.set_xticks(range(7), WEEKDAYS)
+    fig.suptitle("By day of the week: mean with 95% interval (grey: weekend), 425 days",
+                 x=0.01, ha="left", fontsize=11, color=INK)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     adoption(pd.read_parquet(CHATGPT_DAILY))
+    weekday(pd.read_parquet(DAILY))
     print(f"Wrote figures to {FIGURES}")
 
 
