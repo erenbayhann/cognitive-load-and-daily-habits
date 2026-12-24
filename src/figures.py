@@ -1,10 +1,12 @@
 """Figures for the README and the presentation, written to figures/.
 
-Each figure is drawn from tables built by the pipeline and shows only monthly
-or other aggregated values, never single days of personal data.
+Each figure is drawn from tables built by the pipeline and shows aggregated
+values. The one exception is the calendar heatmap, which shows each day only
+as one of five load levels (quintiles of the index), never a raw value.
 
-  adoption.png   how ChatGPT went from occasional to daily use (2024-2026)
-  weekday.png    load and habits by day of the week (mean and 95% interval)
+  adoption.png          how ChatGPT went from occasional to daily use (2024-2026)
+  weekday.png           load and habits by day of the week (mean and 95% interval)
+  calendar_heatmap.png  every day of the main window as a load level, finals outlined
 
 Usage:
     python -m src.figures
@@ -15,9 +17,10 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
-from src.build_daily import DAILY
+from src.build_daily import DAILY, read_calendar
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
@@ -103,10 +106,61 @@ def weekday(daily: pd.DataFrame, path=FIGURES / "weekday.png") -> None:
     plt.close(fig)
 
 
+LEVEL_COLORS = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]  # sequential blue
+LEVEL_NAMES = ["calmest 20%", "", "middle", "", "busiest 20%"]
+
+
+def load_levels(load: pd.Series) -> pd.Series:
+    """Quintile of the load index, 0 (calmest fifth of days) to 4 (busiest fifth)."""
+    return pd.qcut(load.rank(method="first"), 5, labels=False).astype(int)
+
+
+def calendar_heatmap(daily: pd.DataFrame, calendar: pd.DataFrame, path=FIGURES / "calendar_heatmap.png") -> None:
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch, Rectangle
+
+    levels = load_levels(daily.load_index)
+    first_monday = daily.index.min() - pd.Timedelta(days=daily.index.min().dayofweek)
+    week = ((daily.index - first_monday).days // 7).to_numpy()
+    grid = np.full((7, week.max() + 1), np.nan)
+    grid[daily.index.dayofweek, week] = levels.to_numpy()
+
+    fig, ax = plt.subplots(figsize=(13, 3.4), dpi=150)
+    ax.pcolormesh(np.ma.masked_invalid(grid), cmap=ListedColormap(LEVEL_COLORS), vmin=-0.5, vmax=4.5,
+                  edgecolors="white", linewidth=1.2)
+    for row in calendar[(calendar.type == "period") & (calendar.name == "finals")].itertuples():
+        start, end = max(row.start, daily.index.min()), min(row.end, daily.index.max())
+        if start > end:
+            continue
+        for day in pd.date_range(start, end):
+            w = (day - first_monday).days // 7
+            ax.add_patch(Rectangle((w, day.dayofweek), 1, 1, fill=False, edgecolor=INK, linewidth=1))
+    months = pd.date_range(daily.index.min(), daily.index.max(), freq="MS")
+    ax.set_xticks([(m - first_monday).days / 7 for m in months], [m.strftime("%b\n%Y") if m.month == 1 or i == 0
+                                                                   else m.strftime("%b") for i, m in enumerate(months)])
+    ax.set_yticks(np.arange(7) + 0.5, ["Mon", "", "Wed", "", "Fri", "", "Sun"])
+    ax.invert_yaxis()
+    ax.set_aspect("equal")
+    ax.tick_params(labelsize=8, colors=INK_2, length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    handles = [Patch(color=c, label=n or " ") for c, n in zip(LEVEL_COLORS, LEVEL_NAMES)]
+    handles.append(Patch(facecolor="white", edgecolor=INK, label="finals"))
+    ax.legend(handles=handles, ncol=6, fontsize=8, frameon=False, loc="upper left",
+              bbox_to_anchor=(0, -0.28), handlelength=1.2, columnspacing=1)
+    ax.set_title("Every day of the main window by cognitive load level (fifths of all days)",
+                 loc="left", fontsize=11, color=INK)
+    fig.tight_layout()
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
+    daily = pd.read_parquet(DAILY)
     adoption(pd.read_parquet(CHATGPT_DAILY))
-    weekday(pd.read_parquet(DAILY))
+    weekday(daily)
+    calendar_heatmap(daily, read_calendar())
     print(f"Wrote figures to {FIGURES}")
 
 

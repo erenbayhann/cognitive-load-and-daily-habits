@@ -24,3 +24,10 @@ def test_weekday_profile_mean_and_interval():
     assert prof.loc[0, "mean"] == 2  # Mondays: 1 and 3
     assert prof.loc[0, "low"] < 2 < prof.loc[0, "high"]
     assert prof.loc[1, "low"] == prof.loc[1, "high"] == 0  # no spread on Tuesdays
+
+
+def test_load_levels_are_equal_fifths():
+    from src.figures import load_levels
+    levels = load_levels(pd.Series(range(100), dtype=float))
+    assert levels.value_counts().sort_index().tolist() == [20] * 5
+    assert levels.iloc[0] == 0 and levels.iloc[-1] == 4
