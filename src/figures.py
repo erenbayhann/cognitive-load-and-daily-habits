@@ -24,16 +24,8 @@ from src.build_daily import DAILY, read_calendar
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
-
-BLUE, INK, INK_2, GRID = "#257de0", "#191919", "#666666", "#e5e5e5"
+from src.plot_style import BAND, BLUE, DPI, INK, LABEL_SIZE, SEQUENTIAL, TICK_SIZE, bare_axes, style_axes, title
 MIN_DAYS_IN_MONTH = 10  # leave out the export's partial first and last months
-
-
-def style(ax) -> None:
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.tick_params(labelsize=8, colors=INK_2, length=0)
-    ax.grid(axis="y", color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
 
 
 def monthly_use(daily: pd.DataFrame) -> pd.DataFrame:
@@ -50,20 +42,20 @@ def monthly_use(daily: pd.DataFrame) -> pd.DataFrame:
 def adoption(daily: pd.DataFrame, path=FIGURES / "adoption.png") -> None:
     months = monthly_use(daily)
     x = months.index.to_timestamp()
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(11, 5.6), dpi=150, sharex=True,
+    fig, (top, bottom) = plt.subplots(2, 1, figsize=(11, 5.6), dpi=DPI, sharex=True,
                                       gridspec_kw={"height_ratios": [2, 1]})
     top.bar(x, months.minutes_per_day, width=26, align="edge", color=BLUE)
-    top.set_ylabel("ChatGPT minutes per day\n(monthly average)", fontsize=9, color=INK)
+    top.set_ylabel("ChatGPT minutes per day\n(monthly average)", fontsize=LABEL_SIZE, color=INK)
     bottom.bar(x, months.share_of_days * 100, width=26, align="edge", color=BLUE)
-    bottom.set_ylabel("days with use (%)", fontsize=9, color=INK)
+    bottom.set_ylabel("days with use (%)", fontsize=LABEL_SIZE, color=INK)
     bottom.set_ylim(0, 100)
     for ax in (top, bottom):
-        style(ax)
+        style_axes(ax)
         ax.axvline(MAIN_START, color=INK, linewidth=1, linestyle="--")
     top.annotate("main analysis window starts\n(near-daily use from here on)", (MAIN_START, 1),
                  xycoords=("data", "axes fraction"), xytext=(-6, -2), textcoords="offset points",
-                 ha="right", va="top", fontsize=8, color=INK)
-    top.set_title("From occasional to daily: my ChatGPT use by month", loc="left", fontsize=11, color=INK)
+                 ha="right", va="top", fontsize=TICK_SIZE, color=INK)
+    title(top, "From occasional to daily: my ChatGPT use by month")
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
@@ -89,15 +81,15 @@ def weekday_profile(daily: pd.DataFrame, column: str) -> pd.DataFrame:
 
 
 def weekday(daily: pd.DataFrame, path=FIGURES / "weekday.png") -> None:
-    fig, axes = plt.subplots(2, 3, figsize=(11, 5.8), dpi=150, sharex=True)
+    fig, axes = plt.subplots(2, 3, figsize=(11, 5.8), dpi=DPI, sharex=True)
     for ax, (column, label) in zip(axes.flat, WEEKDAY_MEASURES.items()):
         prof = weekday_profile(daily, column)
-        ax.axvspan(4.5, 6.5, color="#f2f2f2", linewidth=0)
+        ax.axvspan(4.5, 6.5, color=BAND, linewidth=0)
         ax.errorbar(prof.index, prof["mean"], yerr=[prof["mean"] - prof.low, prof.high - prof["mean"]],
                     fmt="o", color=BLUE, ecolor=BLUE, elinewidth=1.5, capsize=0, markersize=6)
         ax.plot(prof.index, prof["mean"], color=BLUE, linewidth=1, alpha=0.5)
-        ax.set_title(label, loc="left", fontsize=9, color=INK)
-        style(ax)
+        title(ax, label, size=LABEL_SIZE)
+        style_axes(ax)
         ax.set_xticks(range(7), WEEKDAYS)
     fig.suptitle("By day of the week: mean with 95% interval (grey: weekend), 425 days",
                  x=0.01, ha="left", fontsize=11, color=INK)
@@ -106,7 +98,7 @@ def weekday(daily: pd.DataFrame, path=FIGURES / "weekday.png") -> None:
     plt.close(fig)
 
 
-LEVEL_COLORS = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]  # sequential blue
+LEVEL_COLORS = SEQUENTIAL
 LEVEL_NAMES = ["calmest 20%", "", "middle", "", "busiest 20%"]
 
 
@@ -125,7 +117,7 @@ def calendar_heatmap(daily: pd.DataFrame, calendar: pd.DataFrame, path=FIGURES /
     grid = np.full((7, week.max() + 1), np.nan)
     grid[daily.index.dayofweek, week] = levels.to_numpy()
 
-    fig, ax = plt.subplots(figsize=(13, 3.4), dpi=150)
+    fig, ax = plt.subplots(figsize=(13, 3.4), dpi=DPI)
     ax.pcolormesh(np.ma.masked_invalid(grid), cmap=ListedColormap(LEVEL_COLORS), vmin=-0.5, vmax=4.5,
                   edgecolors="white", linewidth=1.2)
     for row in calendar[(calendar.type == "period") & (calendar.name == "finals")].itertuples():
@@ -141,15 +133,12 @@ def calendar_heatmap(daily: pd.DataFrame, calendar: pd.DataFrame, path=FIGURES /
     ax.set_yticks(np.arange(7) + 0.5, ["Mon", "", "Wed", "", "Fri", "", "Sun"])
     ax.invert_yaxis()
     ax.set_aspect("equal")
-    ax.tick_params(labelsize=8, colors=INK_2, length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
+    bare_axes(ax)
     handles = [Patch(color=c, label=n or " ") for c, n in zip(LEVEL_COLORS, LEVEL_NAMES)]
     handles.append(Patch(facecolor="white", edgecolor=INK, label="finals"))
-    ax.legend(handles=handles, ncol=6, fontsize=8, frameon=False, loc="upper left",
+    ax.legend(handles=handles, ncol=6, fontsize=TICK_SIZE, frameon=False, loc="upper left",
               bbox_to_anchor=(0, -0.28), handlelength=1.2, columnspacing=1)
-    ax.set_title("Every day of the main window by cognitive load level (fifths of all days)",
-                 loc="left", fontsize=11, color=INK)
+    title(ax, "Every day of the main window by cognitive load level (fifths of all days)")
     fig.tight_layout()
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)

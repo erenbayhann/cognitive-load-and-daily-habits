@@ -43,6 +43,7 @@ from src import chatgpt_features, chatgpt_music, difficulty, health_parse, load_
     starbucks_parse, tiktok_parse
 from src.load_index import MAIN_END, MAIN_START
 from src.paths import CALENDAR, FIGURES, PROCESSED, ensure_dirs
+from src.plot_style import DPI, INK, INK_2, LABEL_SIZE, NO_DATA, SEQUENTIAL, TICK_SIZE, bare_axes, title
 
 DAILY = PROCESSED / "daily.parquet"
 COVERAGE_FIGURE = FIGURES / "coverage.png"
@@ -62,9 +63,6 @@ ACTIVITY = [
 ]
 # Sequential blue (light -> dark) for the share of active days; grey = no data
 SHARE_BINS = [0, 0.01, 0.25, 0.5, 0.75, 1.0001]
-SHARE_COLORS = ["#cce3fd", "#9dc8f7", "#519ced", "#2370cd", "#0e3d7e"]
-NO_DATA = "#efefef"
-INK, INK_2 = "#191919", "#666666"
 
 # (flag name, module that writes the table, its output file, column that tells coverage)
 SOURCES = [
@@ -170,8 +168,8 @@ def monthly_activity(start=FIGURE_START, end=None) -> pd.DataFrame:
 
 def plot_coverage(activity: pd.DataFrame, path=COVERAGE_FIGURE) -> None:
     months = activity.columns
-    fig, ax = plt.subplots(figsize=(12, 3.6), dpi=150)
-    cmap = ListedColormap(SHARE_COLORS)
+    fig, ax = plt.subplots(figsize=(12, 3.6), dpi=DPI)
+    cmap = ListedColormap(SEQUENTIAL)
     cmap.set_bad(NO_DATA)
     mesh = ax.pcolormesh(np.ma.masked_invalid(activity.to_numpy(dtype=float)), cmap=cmap,
                          norm=BoundaryNorm(SHARE_BINS, cmap.N), edgecolors="white", linewidth=1.5)
@@ -185,26 +183,23 @@ def plot_coverage(activity: pd.DataFrame, path=COVERAGE_FIGURE) -> None:
         ax.add_patch(plt.Rectangle((x(start), rows[0]), x(end) - x(start), rows[1] - rows[0],
                                    fill=False, edgecolor=INK, linewidth=1.5 if name == "main window" else 1))
     ax.annotate("main analysis window (425 days)", (x(MAIN_START), 0), xytext=(0, 4),
-                textcoords="offset points", va="bottom", fontsize=8, color=INK, annotation_clip=False)
+                textcoords="offset points", va="bottom", fontsize=TICK_SIZE, color=INK, annotation_clip=False)
 
-    ax.set_yticks(np.arange(len(activity)) + 0.5, activity.index, fontsize=9, color=INK)
+    ax.set_yticks(np.arange(len(activity)) + 0.5, activity.index, fontsize=LABEL_SIZE, color=INK)
     years = [i for i, m in enumerate(months) if m.month == 1]
-    ax.set_xticks(years, [str(months[i].year) for i in years], fontsize=9, color=INK_2)
+    ax.set_xticks(years, [str(months[i].year) for i in years], fontsize=LABEL_SIZE, color=INK_2)
     ax.set_xlim(0, len(months))
     ax.invert_yaxis()
-    ax.tick_params(length=0)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.set_title("Which data covers which months: share of days with any activity",
-                 loc="left", fontsize=11, color=INK, pad=18)
+    bare_axes(ax)
+    title(ax, "Which data covers which months: share of days with any activity", pad=18)
 
     bar = fig.colorbar(mesh, ax=ax, fraction=0.025, pad=0.01, ticks=[0.005, 0.13, 0.375, 0.625, 0.875])
-    bar.ax.set_yticklabels(["0%", "1-25%", "25-50%", "50-75%", "75-100%"], fontsize=8, color=INK_2)
+    bar.ax.set_yticklabels(["0%", "1-25%", "25-50%", "50-75%", "75-100%"], fontsize=TICK_SIZE, color=INK_2)
     bar.outline.set_visible(False)
     bar.ax.tick_params(length=0)
     fig.text(0.01, 0.01, "Grey: no data from that source (or under 10 days that month). "
              "Small box: detail window, from 23 May 2026, with TikTok watch history.",
-             fontsize=8, color=INK_2)
+             fontsize=TICK_SIZE, color=INK_2)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(path)
     plt.close(fig)
