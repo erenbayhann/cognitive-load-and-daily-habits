@@ -7,6 +7,8 @@ Colours
               every chart.
   SEQUENTIAL  five steps of one blue, light (little) to dark (much), for
               heatmaps and other "how much" colouring.
+  diverging() red (negative) through grey (zero) to blue (positive), for
+              correlations and other signed values.
   INK / INK_2 primary and secondary text; text never takes a series colour.
   GRID, BAND, NO_DATA  recessive greys for grid lines, shaded periods and
               cells without data.
@@ -26,8 +28,16 @@ GRID = "#e5e5e5"
 BAND, BAND_DARK, BAND_LIGHT = "#f2f2f2", "#c8c8c8", "#ececec"
 NO_DATA = "#efefef"
 
+NEGATIVE, ZERO, POSITIVE = "#ec4647", NO_DATA, "#1b64be"
+
 TITLE_SIZE, LABEL_SIZE, TICK_SIZE = 11, 9, 8
 DPI = 150
+
+
+def diverging():
+    """Colour map for signed values: red below zero, grey at zero, blue above."""
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list("diverging", [NEGATIVE, ZERO, POSITIVE])
 
 
 def style_axes(ax, grid: str | None = "y") -> None:
