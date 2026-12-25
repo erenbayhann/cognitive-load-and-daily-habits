@@ -1,0 +1,100 @@
+"""How each habit moves with the daily cognitive load index.
+
+For every habit measure, the Spearman rank correlation with `load_index` over
+the days where both exist, with a 95% confidence interval.
+
+Confidence intervals: days are not independent (a busy day tends to follow a
+busy day), and an ordinary bootstrap would make the intervals too narrow. The
+moving-block bootstrap resamples runs of BLOCK_DAYS consecutive days instead,
+which keeps that day-to-day dependence inside each block.
+
+The habit measures were chosen in the plan (docs/PLAN.md) before testing:
+  H1 coffee         coffees, first_coffee_hour
+  H2 TikTok         tiktok_logins (main window), tiktok_videos (detail window),
+                    tiktok_night_login_share
+  H3 body and music steps, headphone_minutes, spotify_phone_minutes,
+                    spotify_pc_minutes, spotify_skip_rate
+
+Usage:
+    python -m src.build_daily
+    python -m src.analysis
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from scipy.stats import rankdata, spearmanr
+
+from src.build_daily import DAILY
+from src.paths import PROCESSED, ensure_dirs
+
+CORRELATIONS = PROCESSED / "correlations.csv"
+
+LOAD = "load_index"
+HABITS = {
+    "coffees": ("H1", "coffees"),
+    "first_coffee_hour": ("H1", "first coffee time"),
+    "tiktok_logins": ("H2", "TikTok logins"),
+    "tiktok_videos": ("H2", "TikTok videos (detail window)"),
+    "tiktok_night_login_share": ("H2", "TikTok night share"),
+    "steps": ("H3", "steps"),
+    "headphone_minutes": ("H3", "headphone minutes"),
+    "spotify_phone_minutes": ("H3", "Spotify on phone"),
+    "spotify_pc_minutes": ("H3", "Spotify on computer"),
+    "spotify_skip_rate": ("H3", "Spotify skip rate"),
+}
+BLOCK_DAYS = 7
+N_BOOT = 2_000
+SEED = 210
+
+
+def _spearman(x: np.ndarray, y: np.ndarray) -> float:
+    return float(np.corrcoef(rankdata(x), rankdata(y))[0, 1])
+
+
+def block_bootstrap_ci(x: np.ndarray, y: np.ndarray, block: int = BLOCK_DAYS, n_boot: int = N_BOOT,
+                       seed: int = SEED, level: float = 0.95) -> tuple[float, float]:
+    """Percentile interval of Spearman's rho from a moving-block bootstrap of paired days."""
+    n = len(x)
+    rng = np.random.default_rng(seed)
+    n_blocks = int(np.ceil(n / block))
+    offsets = np.arange(block)
+    rhos = np.empty(n_boot)
+    for b in range(n_boot):
+        starts = rng.integers(0, n - block + 1, n_blocks)
+        idx = (starts[:, None] + offsets).ravel()[:n]
+        rhos[b] = _spearman(x[idx], y[idx])
+    tail = (1 - level) / 2 * 100
+    low, high = np.nanpercentile(rhos, [tail, 100 - tail])
+    return float(low), float(high)
+
+
+def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, **boot) -> dict:
+    """Spearman rho, block-bootstrap CI and the usual p-value for one habit, on days with both."""
+    pair = daily[[load, habit]].dropna()
+    x, y = pair[load].to_numpy(), pair[habit].to_numpy()
+    rho, p = spearmanr(x, y)
+    low, high = block_bootstrap_ci(x, y, **boot)
+    return {"rho": float(rho), "ci_low": low, "ci_high": high, "p": float(p), "n": len(pair)}
+
+
+def correlation_table(daily: pd.DataFrame, habits: dict = HABITS, **boot) -> pd.DataFrame:
+    rows = []
+    for column, (hypothesis, label) in habits.items():
+        rows.append({"habit": column, "label": label, "hypothesis": hypothesis, **correlate(daily, column, **boot)})
+    return pd.DataFrame(rows).set_index("habit")
+
+
+def main() -> None:
+    ensure_dirs()
+    table = correlation_table(pd.read_parquet(DAILY))
+    table.to_csv(CORRELATIONS)
+    shown = table.assign(ci=lambda t: t.apply(lambda r: f"[{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1))
+    print(f"Spearman correlation with {LOAD} (raw), 95% moving-block bootstrap CI "
+          f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples)")
+    print(shown[["hypothesis", "label", "n", "rho", "ci", "p"]].round({"rho": 2}).to_string())
+    print(f"Wrote {CORRELATIONS}")
+
+
+if __name__ == "__main__":
+    main()
