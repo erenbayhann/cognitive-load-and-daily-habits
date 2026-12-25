@@ -8,6 +8,13 @@ busy day), and an ordinary bootstrap would make the intervals too narrow. The
 moving-block bootstrap resamples runs of BLOCK_DAYS consecutive days instead,
 which keeps that day-to-day dependence inside each block.
 
+Multiple testing: ten habits are tested at once, so some would look
+"significant" by chance. The Benjamini-Hochberg procedure turns the p-values
+into q-values that control the false discovery rate (the expected share of
+false findings among those called significant); a habit counts as an
+association when q < ALPHA. The p-values here are the usual ones for Spearman's
+rho, which assume independent days; a block permutation test follows later.
+
 The habit measures were chosen in the plan (docs/PLAN.md) before testing:
   H1 coffee         coffees, first_coffee_hour
   H2 TikTok         tiktok_logins (main window), tiktok_videos (detail window),
@@ -24,6 +31,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata, spearmanr
+from statsmodels.stats.multitest import multipletests
 
 from src.build_daily import DAILY
 from src.paths import PROCESSED, ensure_dirs
@@ -43,6 +51,7 @@ HABITS = {
     "spotify_pc_minutes": ("H3", "Spotify on computer"),
     "spotify_skip_rate": ("H3", "Spotify skip rate"),
 }
+ALPHA = 0.05
 BLOCK_DAYS = 7
 N_BOOT = 2_000
 SEED = 210
@@ -78,11 +87,19 @@ def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, **boot) -> dict
     return {"rho": float(rho), "ci_low": low, "ci_high": high, "p": float(p), "n": len(pair)}
 
 
-def correlation_table(daily: pd.DataFrame, habits: dict = HABITS, **boot) -> pd.DataFrame:
+def bh_qvalues(p: pd.Series) -> pd.Series:
+    """Benjamini-Hochberg adjusted p-values (q-values), in the order given."""
+    return pd.Series(multipletests(p.to_numpy(), method="fdr_bh")[1], index=p.index)
+
+
+def correlation_table(daily: pd.DataFrame, habits: dict = HABITS, alpha: float = ALPHA, **boot) -> pd.DataFrame:
     rows = []
     for column, (hypothesis, label) in habits.items():
         rows.append({"habit": column, "label": label, "hypothesis": hypothesis, **correlate(daily, column, **boot)})
-    return pd.DataFrame(rows).set_index("habit")
+    table = pd.DataFrame(rows).set_index("habit")
+    table["q"] = bh_qvalues(table.p)
+    table["significant"] = table.q < alpha
+    return table
 
 
 def main() -> None:
@@ -92,7 +109,9 @@ def main() -> None:
     shown = table.assign(ci=lambda t: t.apply(lambda r: f"[{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1))
     print(f"Spearman correlation with {LOAD} (raw), 95% moving-block bootstrap CI "
           f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples)")
-    print(shown[["hypothesis", "label", "n", "rho", "ci", "p"]].round({"rho": 2}).to_string())
+    print(shown[["hypothesis", "label", "n", "rho", "ci", "p", "q", "significant"]]
+          .round({"rho": 2}).to_string(formatters={"p": "{:.1e}".format, "q": "{:.1e}".format}))
+    print(f"{int(table.significant.sum())} of {len(table)} habits pass q < {ALPHA} (Benjamini-Hochberg)")
     print(f"Wrote {CORRELATIONS}")
 
 

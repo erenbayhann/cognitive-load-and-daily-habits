@@ -49,3 +49,19 @@ def test_table_has_one_row_per_habit():
     table = correlation_table(daily, {"a": ("H1", "A"), "b": ("H2", "B")}, n_boot=100)
     assert list(table.index) == ["a", "b"]
     assert table.loc["a", "rho"] == pytest.approx(-table.loc["b", "rho"])
+
+
+def test_benjamini_hochberg_by_hand():
+    from src.analysis import bh_qvalues
+    p = pd.Series([0.01, 0.04, 0.03, 0.005], index=list("abcd"))
+    # sorted: d .005 (x4/1=.02), a .01 (x4/2=.02), c .03 (x4/3=.04), b .04 (x4/4=.04)
+    assert bh_qvalues(p).round(4).to_dict() == {"a": 0.02, "b": 0.04, "c": 0.04, "d": 0.02}
+
+
+def test_table_flags_significance_after_correction():
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=300)
+    daily = pd.DataFrame({"load_index": x, "strong": x + rng.normal(size=300), "noise": rng.normal(size=300)})
+    table = correlation_table(daily, {"strong": ("H1", "S"), "noise": ("H2", "N")}, n_boot=100)
+    assert table.loc["strong", "significant"] and not table.loc["noise", "significant"]
+    assert (table.q >= table.p).all()
