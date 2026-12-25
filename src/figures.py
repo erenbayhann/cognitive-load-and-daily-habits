@@ -7,6 +7,7 @@ as one of five load levels (quintiles of the index), never a raw value.
   adoption.png          how ChatGPT went from occasional to daily use (2024-2026)
   weekday.png           load and habits by day of the week (mean and 95% interval)
   calendar_heatmap.png  every day of the main window as a load level, finals outlined
+  forest.png            each habit's correlation with load, 95% interval, BH significance
 
 Usage:
     python -m src.figures
@@ -20,11 +21,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from src.analysis import CORRELATIONS
 from src.build_daily import DAILY, read_calendar
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
-from src.plot_style import BAND, BLUE, DPI, INK, LABEL_SIZE, SEQUENTIAL, TICK_SIZE, bare_axes, style_axes, title
+from src.plot_style import BAND, BLUE, DPI, GRID, INK, INK_2, LABEL_SIZE, SEQUENTIAL, TICK_SIZE, bare_axes, \
+    style_axes, title
 MIN_DAYS_IN_MONTH = 10  # leave out the export's partial first and last months
 
 
@@ -144,12 +147,56 @@ def calendar_heatmap(daily: pd.DataFrame, calendar: pd.DataFrame, path=FIGURES /
     plt.close(fig)
 
 
+HYPOTHESIS_NAMES = {"H1": "H1  coffee", "H2": "H2  TikTok", "H3": "H3  steps and music"}
+
+
+def forest(table: pd.DataFrame, path=FIGURES / "forest.png", subtitle: str = "raw") -> None:
+    """One row per habit: rho as a dot, 95% interval as a line; filled = significant after BH."""
+    rows, labels, y = [], [], 0.0
+    for hyp, group in table.groupby("hypothesis", sort=True):
+        labels.append((y, HYPOTHESIS_NAMES.get(hyp, hyp), True))
+        y += 1
+        for habit in group.itertuples():
+            rows.append((y, habit))
+            labels.append((y, habit.label, False))
+            y += 1
+        y += 0.4
+    fig, ax = plt.subplots(figsize=(8.5, 0.36 * y + 1.2), dpi=DPI)
+    ax.axvline(0, color=INK_2, linewidth=0.8)
+    for yi, h in rows:
+        color = BLUE if h.significant else INK_2
+        ax.plot([h.ci_low, h.ci_high], [yi, yi], color=color, linewidth=2, solid_capstyle="round")
+        ax.scatter([h.rho], [yi], s=46, zorder=3, color=color if h.significant else "white",
+                   edgecolors=color, linewidths=1.5)
+        ax.annotate(f"{h.rho:+.2f}", (max(h.ci_high, 0), yi), xytext=(6, 0), textcoords="offset points",
+                    va="center", fontsize=TICK_SIZE, color=INK)
+    ax.set_yticks([l[0] for l in labels], [l[1] for l in labels])
+    for tick, (_, _, header) in zip(ax.get_yticklabels(), labels):
+        tick.set_fontweight("bold" if header else "normal")
+        tick.set_color(INK)
+    ax.invert_yaxis()
+    style_axes(ax, grid="x")
+    ax.spines["left"].set_visible(False)
+    ax.set_xlim(-0.5, 0.6)
+    ax.set_xlabel("Spearman correlation with the daily load index", fontsize=LABEL_SIZE, color=INK)
+    title(ax, f"How each habit moves with cognitive load ({subtitle})")
+    fig.text(0.01, 0.01, "Line: 95% interval, moving-block bootstrap (7-day blocks). "
+             "Filled: significant after Benjamini-Hochberg correction (q < 0.05).", fontsize=TICK_SIZE, color=INK_2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
     adoption(pd.read_parquet(CHATGPT_DAILY))
     weekday(daily)
     calendar_heatmap(daily, read_calendar())
+    if CORRELATIONS.exists():
+        forest(pd.read_csv(CORRELATIONS, index_col="habit"))
+    else:
+        print(f"Skipped forest.png: run `python -m src.analysis` first")
     print(f"Wrote figures to {FIGURES}")
 
 

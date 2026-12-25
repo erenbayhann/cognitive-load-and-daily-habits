@@ -31,3 +31,14 @@ def test_load_levels_are_equal_fifths():
     levels = load_levels(pd.Series(range(100), dtype=float))
     assert levels.value_counts().sort_index().tolist() == [20] * 5
     assert levels.iloc[0] == 0 and levels.iloc[-1] == 4
+
+
+def test_forest_plot_draws_from_a_correlation_table(tmp_path):
+    from src.figures import forest
+    table = pd.DataFrame({
+        "label": ["a", "b", "c"], "hypothesis": ["H1", "H1", "H2"], "rho": [0.3, -0.1, 0.0],
+        "ci_low": [0.2, -0.2, -0.1], "ci_high": [0.4, 0.0, 0.1], "significant": [True, False, False],
+    }, index=pd.Index(["x", "y", "z"], name="habit"))
+    path = tmp_path / "forest.png"
+    forest(table, path=path)
+    assert path.stat().st_size > 0
