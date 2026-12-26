@@ -194,7 +194,8 @@ def main() -> None:
     weekday(daily)
     calendar_heatmap(daily, read_calendar())
     if CORRELATIONS.exists():
-        forest(pd.read_csv(CORRELATIONS, index_col="habit"))
+        tables = pd.read_csv(CORRELATIONS, index_col="habit")
+        forest(tables[tables.spec == "raw"])
     else:
         print(f"Skipped forest.png: run `python -m src.analysis` first")
     print(f"Wrote figures to {FIGURES}")

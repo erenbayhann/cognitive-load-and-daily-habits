@@ -65,3 +65,34 @@ def test_table_flags_significance_after_correction():
     table = correlation_table(daily, {"strong": ("H1", "S"), "noise": ("H2", "N")}, n_boot=100)
     assert table.loc["strong", "significant"] and not table.loc["noise", "significant"]
     assert (table.q >= table.p).all()
+
+
+def test_residualize_removes_group_means():
+    from src.analysis import residualize
+    controls = pd.DataFrame({"month": list("aabb"), "weekday": [0, 1, 0, 1]})
+    values = pd.Series([1.0, 3.0, 11.0, 13.0])  # month adds 10, weekday 1 adds 2
+    assert residualize(values, controls).abs().max() < 1e-9
+    assert residualize(values, controls.iloc[:, :0]).tolist() == values.tolist()
+
+
+def test_month_effect_alone_does_not_count_as_a_link():
+    from src.analysis import correlate
+    rng = np.random.default_rng(4)
+    days = pd.date_range("2026-01-01", periods=240, name="day")
+    trend = days.month.to_numpy() * 1.0  # both series rise month by month, unrelated day to day
+    daily = pd.DataFrame({"load_index": trend + rng.normal(size=240), "h": trend + rng.normal(size=240),
+                          "month": days.month.astype(str), "weekday": days.dayofweek}, index=days)
+    raw = correlate(daily, "h", n_boot=200)
+    fixed = correlate(daily, "h", controls=["month", "weekday"], n_boot=200)
+    assert raw["ci_low"] > 0.3
+    assert fixed["ci_low"] < 0 < fixed["ci_high"]
+
+
+def test_all_specs_stacks_one_table_per_spec():
+    from src.analysis import all_specs
+    x, y = series(n=70)
+    days = pd.date_range("2026-01-01", periods=70, name="day")
+    daily = pd.DataFrame({"load_index": x, "a": y, "weekday": days.dayofweek}, index=days)
+    out = all_specs(daily, specs={"raw": [], "fe": ["month", "weekday"]},
+                    habits={"a": ("H1", "A")}, n_boot=100)
+    assert out.spec.tolist() == ["raw", "fe"]

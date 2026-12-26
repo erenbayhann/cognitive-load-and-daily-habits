@@ -3,6 +3,18 @@
 For every habit measure, the Spearman rank correlation with `load_index` over
 the days where both exist, with a 95% confidence interval.
 
+Specifications
+--------------
+Load and several habits drift over the months (ChatGPT use grows, TikTok use
+falls) and follow the week. Two series that both drift look related even if
+they never move together day to day. Each specification removes a set of fixed
+effects from both the load index and the habit before correlating them: every
+variable is regressed on dummies for the controls and replaced by its
+residual, so only the day-to-day variation within a month and weekday remains.
+
+  raw              no controls
+  month + weekday  calendar month and day of the week (the main specification)
+
 Confidence intervals: days are not independent (a busy day tends to follow a
 busy day), and an ordinary bootstrap would make the intervals too narrow. The
 moving-block bootstrap resamples runs of BLOCK_DAYS consecutive days instead,
@@ -78,9 +90,42 @@ def block_bootstrap_ci(x: np.ndarray, y: np.ndarray, block: int = BLOCK_DAYS, n_
     return float(low), float(high)
 
 
-def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, **boot) -> dict:
-    """Spearman rho, block-bootstrap CI and the usual p-value for one habit, on days with both."""
-    pair = daily[[load, habit]].dropna()
+MAIN_SPEC = "month + weekday"
+SPECS = {
+    "raw": [],
+    MAIN_SPEC: ["month", "weekday"],
+}
+
+
+def add_controls(daily: pd.DataFrame) -> pd.DataFrame:
+    """Columns the specifications can control for."""
+    return daily.assign(month=daily.index.to_period("M").astype(str))
+
+
+def residualize(values: pd.Series, controls: pd.DataFrame) -> pd.Series:
+    """Residuals of `values` after least squares on dummies of the control columns (NaN kept)."""
+    if controls.shape[1] == 0:
+        return values.astype(float)
+    ok = values.notna() & controls.notna().all(axis=1)
+    X = pd.get_dummies(controls[ok].astype(str), drop_first=True, dtype=float)
+    X.insert(0, "const", 1.0)
+    y = values[ok].astype(float)
+    beta, *_ = np.linalg.lstsq(X.to_numpy(), y.to_numpy(), rcond=None)
+    out = pd.Series(np.nan, index=values.index)
+    out[ok] = y.to_numpy() - X.to_numpy() @ beta
+    return out
+
+
+def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, controls: list[str] = (), **boot) -> dict:
+    """Spearman rho, block-bootstrap CI and the usual p-value for one habit, on days with both.
+
+    With controls, both series are first residualized on those fixed effects, fitted on the
+    same days.
+    """
+    pair = daily[[load, habit, *controls]].dropna()
+    if controls:
+        pair = pd.DataFrame({load: residualize(pair[load], pair[list(controls)]),
+                             habit: residualize(pair[habit], pair[list(controls)])})
     x, y = pair[load].to_numpy(), pair[habit].to_numpy()
     rho, p = spearmanr(x, y)
     low, high = block_bootstrap_ci(x, y, **boot)
@@ -92,26 +137,38 @@ def bh_qvalues(p: pd.Series) -> pd.Series:
     return pd.Series(multipletests(p.to_numpy(), method="fdr_bh")[1], index=p.index)
 
 
-def correlation_table(daily: pd.DataFrame, habits: dict = HABITS, alpha: float = ALPHA, **boot) -> pd.DataFrame:
+def correlation_table(daily: pd.DataFrame, habits: dict = HABITS, alpha: float = ALPHA,
+                      controls: list[str] = (), **boot) -> pd.DataFrame:
+    """One row per habit; BH correction across the habits of this table."""
     rows = []
     for column, (hypothesis, label) in habits.items():
-        rows.append({"habit": column, "label": label, "hypothesis": hypothesis, **correlate(daily, column, **boot)})
+        rows.append({"habit": column, "label": label, "hypothesis": hypothesis,
+                     **correlate(daily, column, controls=controls, **boot)})
     table = pd.DataFrame(rows).set_index("habit")
     table["q"] = bh_qvalues(table.p)
     table["significant"] = table.q < alpha
     return table
 
 
+def all_specs(daily: pd.DataFrame, specs: dict = SPECS, **kwargs) -> pd.DataFrame:
+    """Correlation tables for every specification, stacked with a `spec` column."""
+    daily = add_controls(daily)
+    return pd.concat([correlation_table(daily, controls=controls, **kwargs).assign(spec=name)
+                      for name, controls in specs.items()])
+
+
 def main() -> None:
     ensure_dirs()
-    table = correlation_table(pd.read_parquet(DAILY))
-    table.to_csv(CORRELATIONS)
-    shown = table.assign(ci=lambda t: t.apply(lambda r: f"[{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1))
-    print(f"Spearman correlation with {LOAD} (raw), 95% moving-block bootstrap CI "
-          f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples)")
-    print(shown[["hypothesis", "label", "n", "rho", "ci", "p", "q", "significant"]]
-          .round({"rho": 2}).to_string(formatters={"p": "{:.1e}".format, "q": "{:.1e}".format}))
-    print(f"{int(table.significant.sum())} of {len(table)} habits pass q < {ALPHA} (Benjamini-Hochberg)")
+    tables = all_specs(pd.read_parquet(DAILY))
+    tables.to_csv(CORRELATIONS)
+    print(f"Spearman correlation with {LOAD}, 95% moving-block bootstrap CI "
+          f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples), Benjamini-Hochberg q within each spec")
+    for spec, table in tables.groupby("spec", sort=False):
+        shown = table.assign(ci=lambda t: t.apply(lambda r: f"[{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1))
+        print(f"\n== {spec} ==")
+        print(shown[["hypothesis", "label", "n", "rho", "ci", "q", "significant"]]
+              .round({"rho": 2}).to_string(formatters={"q": "{:.1e}".format}))
+        print(f"{int(table.significant.sum())} of {len(table)} habits pass q < {ALPHA}")
     print(f"Wrote {CORRELATIONS}")
 
 
