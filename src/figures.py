@@ -7,7 +7,8 @@ as one of five load levels (quintiles of the index), never a raw value.
   adoption.png          how ChatGPT went from occasional to daily use (2024-2026)
   weekday.png           load and habits by day of the week (mean and 95% interval)
   calendar_heatmap.png  every day of the main window as a load level, finals outlined
-  forest.png            each habit's correlation with load, 95% interval, BH significance
+  forest.png            each habit's correlation with load (main specification), 95% interval
+  controls.png          how each correlation changes from raw to every added control
 
 Usage:
     python -m src.figures
@@ -21,13 +22,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.analysis import CORRELATIONS
+from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS
 from src.build_daily import DAILY, read_calendar
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
-from src.plot_style import BAND, BLUE, DPI, GRID, INK, INK_2, LABEL_SIZE, SEQUENTIAL, TICK_SIZE, bare_axes, \
-    style_axes, title
+from src.plot_style import BAND, BLUE, DPI, GRID, INK, INK_2, LABEL_SIZE, SEQUENTIAL, SERIES, TICK_SIZE, \
+    bare_axes, style_axes, title
 MIN_DAYS_IN_MONTH = 10  # leave out the export's partial first and last months
 
 
@@ -187,6 +188,41 @@ def forest(table: pd.DataFrame, path=FIGURES / "forest.png", subtitle: str = "ra
     plt.close(fig)
 
 
+SPEC_COLORS = dict(zip(SPECS, [INK_2, *SERIES[:3]]))  # raw is the grey baseline
+
+
+def controls(tables: pd.DataFrame, path=FIGURES / "controls.png") -> None:
+    """Each habit's rho and 95% interval under every specification, dodged on one row per habit."""
+    specs = list(SPECS)
+    habits = tables[tables.spec == specs[0]]
+    order = habits.sort_values(["hypothesis"], kind="stable").index
+    fig, ax = plt.subplots(figsize=(9, 0.62 * len(order) + 1.6), dpi=DPI)
+    ax.axvline(0, color=INK_2, linewidth=0.8)
+    step = 0.17
+    for k, spec in enumerate(specs):
+        t = tables[tables.spec == spec].reindex(order)
+        y = np.arange(len(order)) + (k - (len(specs) - 1) / 2) * step
+        color = SPEC_COLORS[spec]
+        ax.hlines(y, t.ci_low, t.ci_high, color=color, linewidth=1.6)
+        filled = t.significant.astype(bool).to_numpy()
+        ax.scatter(t.rho[filled], y[filled], s=26, color=color, zorder=3, label=spec)
+        ax.scatter(t.rho[~filled], y[~filled], s=26, color="white", edgecolors=color, linewidths=1.3, zorder=3)
+    ax.set_yticks(np.arange(len(order)), habits.loc[order, "label"])
+    for i in range(1, len(order)):
+        ax.axhline(i - 0.5, color=GRID, linewidth=0.6)
+    ax.invert_yaxis()
+    style_axes(ax, grid=None)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel("Spearman correlation with the daily load index", fontsize=LABEL_SIZE, color=INK)
+    ax.legend(frameon=False, fontsize=TICK_SIZE, ncol=4, loc="upper center", bbox_to_anchor=(0.45, -0.07))
+    title(ax, "Which associations survive the controls")
+    fig.text(0.01, 0.01, "Each control is added to the previous ones. Filled: significant after "
+             "Benjamini-Hochberg correction within that specification (q < 0.05).", fontsize=TICK_SIZE, color=INK_2)
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
@@ -195,9 +231,10 @@ def main() -> None:
     calendar_heatmap(daily, read_calendar())
     if CORRELATIONS.exists():
         tables = pd.read_csv(CORRELATIONS, index_col="habit")
-        forest(tables[tables.spec == "raw"])
+        forest(tables[tables.spec == MAIN_SPEC], subtitle="month and weekday controlled")
+        controls(tables)
     else:
-        print(f"Skipped forest.png: run `python -m src.analysis` first")
+        print("Skipped forest.png and controls.png: run `python -m src.analysis` first")
     print(f"Wrote figures to {FIGURES}")
 
 

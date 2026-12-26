@@ -42,3 +42,15 @@ def test_forest_plot_draws_from_a_correlation_table(tmp_path):
     path = tmp_path / "forest.png"
     forest(table, path=path)
     assert path.stat().st_size > 0
+
+
+def test_controls_plot_draws_every_spec(tmp_path):
+    from src.analysis import SPECS
+    from src.figures import controls
+    rows = []
+    for spec in SPECS:
+        rows += [{"habit": h, "spec": spec, "label": h, "hypothesis": "H1", "rho": 0.1, "ci_low": 0.0,
+                  "ci_high": 0.2, "significant": spec != "raw"} for h in ("a", "b")]
+    path = tmp_path / "controls.png"
+    controls(pd.DataFrame(rows).set_index("habit"), path=path)
+    assert path.stat().st_size > 0
