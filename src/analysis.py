@@ -14,6 +14,15 @@ residual, so only the day-to-day variation within a month and weekday remains.
 
   raw              no controls
   month + weekday  calendar month and day of the week (the main specification)
+  + period         adds the academic period: classes, finals, break, summer
+  + campus day     adds whether I was on campus that day
+
+Campus days: on campus I study more and walk past the store, so campus alone
+could make load and coffee rise together. The export has no location, so a day
+counts as a campus day when I bought a coffee at the campus store. Because that
+flag is itself made of coffee, controlling for it is strict for the coffee
+result: it can only make the coffee association smaller. As a second check, the
+coffee association is also measured on days without any campus coffee.
 
 Confidence intervals: days are not independent (a busy day tends to follow a
 busy day), and an ordinary bootstrap would make the intervals too narrow. The
@@ -94,12 +103,23 @@ MAIN_SPEC = "month + weekday"
 SPECS = {
     "raw": [],
     MAIN_SPEC: ["month", "weekday"],
+    "+ period": ["month", "weekday", "period"],
+    "+ campus day": ["month", "weekday", "period", "campus_day"],
 }
 
 
 def add_controls(daily: pd.DataFrame) -> pd.DataFrame:
     """Columns the specifications can control for."""
-    return daily.assign(month=daily.index.to_period("M").astype(str))
+    out = daily.assign(month=daily.index.to_period("M").astype(str))
+    if "campus_coffees" in out:
+        out["campus_day"] = (out.campus_coffees > 0).astype(int)
+    return out
+
+
+def coffee_off_campus(daily: pd.DataFrame, controls: list[str] = SPECS[MAIN_SPEC], **boot) -> dict:
+    """Coffee association on days without any campus coffee only (main controls)."""
+    days = add_controls(daily)
+    return correlate(days[days.campus_day == 0], "coffees", controls=controls, **boot)
 
 
 def residualize(values: pd.Series, controls: pd.DataFrame) -> pd.Series:
@@ -169,6 +189,9 @@ def main() -> None:
         print(shown[["hypothesis", "label", "n", "rho", "ci", "q", "significant"]]
               .round({"rho": 2}).to_string(formatters={"q": "{:.1e}".format}))
         print(f"{int(table.significant.sum())} of {len(table)} habits pass q < {ALPHA}")
+    off = coffee_off_campus(pd.read_parquet(DAILY))
+    print(f"\nCoffee on days without campus coffee ({MAIN_SPEC}): rho {off['rho']:+.2f} "
+          f"[{off['ci_low']:+.2f}, {off['ci_high']:+.2f}], p {off['p']:.1e}, n {off['n']}")
     print(f"Wrote {CORRELATIONS}")
 
 

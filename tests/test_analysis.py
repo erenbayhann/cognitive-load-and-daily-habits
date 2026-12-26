@@ -96,3 +96,17 @@ def test_all_specs_stacks_one_table_per_spec():
     out = all_specs(daily, specs={"raw": [], "fe": ["month", "weekday"]},
                     habits={"a": ("H1", "A")}, n_boot=100)
     assert out.spec.tolist() == ["raw", "fe"]
+
+
+def test_campus_day_flag_and_off_campus_subset():
+    from src.analysis import add_controls, coffee_off_campus
+    rng = np.random.default_rng(6)
+    days = pd.date_range("2026-01-01", periods=120, name="day")
+    campus = (np.arange(120) % 3 == 0).astype(int)
+    load = rng.normal(size=120)
+    daily = pd.DataFrame({"load_index": load, "coffees": (load > 0).astype(int) + campus,
+                          "campus_coffees": campus, "weekday": days.dayofweek}, index=days)
+    assert add_controls(daily).campus_day.tolist() == campus.tolist()
+    off = coffee_off_campus(daily, n_boot=100)
+    assert off["n"] == int((campus == 0).sum())
+    assert off["rho"] > 0.5
