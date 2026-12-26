@@ -110,3 +110,18 @@ def test_campus_day_flag_and_off_campus_subset():
     off = coffee_off_campus(daily, n_boot=100)
     assert off["n"] == int((campus == 0).sum())
     assert off["rho"] > 0.5
+
+
+def test_tiktok_detail_uses_only_days_with_watch_history():
+    from src.analysis import TIKTOK_PAIRS, tiktok_detail
+    rng = np.random.default_rng(8)
+    days = pd.date_range("2026-01-01", periods=90, name="day")
+    daily = pd.DataFrame({c: rng.normal(size=90) for c in TIKTOK_PAIRS}, index=days)
+    daily["load_index"] = rng.normal(size=90)
+    daily["weekday"] = days.dayofweek
+    daily["campus_coffees"] = 0
+    daily["period"] = "classes"
+    daily["has_tiktok_videos"] = days >= "2026-02-01"
+    out = tiktok_detail(daily, specs={"raw": [], "fe": ["month", "weekday"]}, n_boot=100)
+    assert len(out) == 2 * len(TIKTOK_PAIRS)
+    assert (out.n == int(daily.has_tiktok_videos.sum())).all()

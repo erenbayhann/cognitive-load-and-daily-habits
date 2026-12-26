@@ -24,6 +24,12 @@ flag is itself made of coffee, controlling for it is strict for the coffee
 result: it can only make the coffee association smaller. As a second check, the
 coffee association is also measured on days without any campus coffee.
 
+TikTok in the detail window: the main window only has logins. On the 182 days
+that also have the watch history, logins and videos watched (and their night
+shares) are correlated with load side by side, on the same days and under the
+same specifications. If both lead to the same conclusion, the login count is a
+fair stand-in for TikTok use in the main window.
+
 Confidence intervals: days are not independent (a busy day tends to follow a
 busy day), and an ordinary bootstrap would make the intervals too narrow. The
 moving-block bootstrap resamples runs of BLOCK_DAYS consecutive days instead,
@@ -177,6 +183,25 @@ def all_specs(daily: pd.DataFrame, specs: dict = SPECS, **kwargs) -> pd.DataFram
                       for name, controls in specs.items()])
 
 
+TIKTOK_PAIRS = {
+    "tiktok_logins": "logins",
+    "tiktok_videos": "videos watched",
+    "tiktok_night_login_share": "night share of logins",
+    "tiktok_night_video_share": "night share of videos",
+}
+
+
+def tiktok_detail(daily: pd.DataFrame, specs: dict = SPECS, **boot) -> pd.DataFrame:
+    """Load vs TikTok logins and videos on the same detail-window days, for each specification."""
+    days = add_controls(daily)
+    days = days[days.has_tiktok_videos & days.tiktok_night_video_share.notna()]
+    rows = []
+    for spec, controls in specs.items():
+        for column, label in TIKTOK_PAIRS.items():
+            rows.append({"spec": spec, "measure": label, **correlate(days, column, controls=controls, **boot)})
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     ensure_dirs()
     tables = all_specs(pd.read_parquet(DAILY))
@@ -192,6 +217,11 @@ def main() -> None:
     off = coffee_off_campus(pd.read_parquet(DAILY))
     print(f"\nCoffee on days without campus coffee ({MAIN_SPEC}): rho {off['rho']:+.2f} "
           f"[{off['ci_low']:+.2f}, {off['ci_high']:+.2f}], p {off['p']:.1e}, n {off['n']}")
+    detail = tiktok_detail(pd.read_parquet(DAILY))
+    detail["value"] = detail.apply(lambda r: f"{r.rho:+.2f} [{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1)
+    print(f"\nTikTok on the same {int(detail.n.iloc[0])} detail-window days: rho with load [95% CI]")
+    print(detail.pivot(index="spec", columns="measure", values="value").reindex(SPECS)
+          [list(TIKTOK_PAIRS.values())].to_string())
     print(f"Wrote {CORRELATIONS}")
 
 
