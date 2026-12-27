@@ -137,3 +137,20 @@ def test_lag_peaks_where_the_habit_follows_load():
     out = lagged(daily, "h", lags=range(-2, 3), n_boot=100).set_index("lag")
     assert out.rho.idxmax() == 1
     assert out.loc[1, "rho"] > 0.8 > out.drop(1).rho.abs().max()
+
+
+def test_block_permutation_p_values():
+    from src.analysis import block_permutation_p
+    x, y = series(n=200, strength=1.0)
+    assert block_permutation_p(x, y, n_perm=300) == pytest.approx(1 / 301)  # nothing as strong
+    rng = np.random.default_rng(11)  # unrelated pairs: about 5% should fall below 0.05
+    ps = [block_permutation_p(rng.normal(size=150), rng.normal(size=150), n_perm=200, seed=k) for k in range(40)]
+    assert np.mean(np.array(ps) < 0.05) <= 0.15
+
+
+def test_permutation_is_stricter_than_iid_for_slowly_moving_series():
+    from src.analysis import block_permutation_p
+    from scipy.stats import spearmanr
+    rng = np.random.default_rng(12)
+    x, y = np.cumsum(rng.normal(size=300)), np.cumsum(rng.normal(size=300))  # unrelated random walks
+    assert block_permutation_p(x, y, block=30, n_perm=500) > spearmanr(x, y).pvalue

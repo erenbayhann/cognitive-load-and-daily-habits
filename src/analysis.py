@@ -47,8 +47,15 @@ Multiple testing: ten habits are tested at once, so some would look
 "significant" by chance. The Benjamini-Hochberg procedure turns the p-values
 into q-values that control the false discovery rate (the expected share of
 false findings among those called significant); a habit counts as an
-association when q < ALPHA. The p-values here are the usual ones for Spearman's
-rho, which assume independent days; a block permutation test follows later.
+association when q < ALPHA.
+
+p-values: the usual p-value for Spearman's rho assumes independent days, which
+makes it too small here. The block permutation test keeps the habit's own
+day-to-day pattern but breaks its link to load: the habit series is cut into
+blocks of BLOCK_DAYS days whose order is shuffled N_PERM times, and the p-value
+is the share of shuffles with a correlation at least as strong as the real one.
+Significance (`q`, `significant`) uses these permutation p-values; the usual
+p-value is kept as `p_iid` for comparison.
 
 The habit measures were chosen in the plan (docs/PLAN.md) before testing:
   H1 coffee         coffees, first_coffee_hour
@@ -90,6 +97,7 @@ HABITS = {
 ALPHA = 0.05
 BLOCK_DAYS = 7
 N_BOOT = 2_000
+N_PERM = 2_000
 SEED = 210
 
 
@@ -151,7 +159,22 @@ def residualize(values: pd.Series, controls: pd.DataFrame) -> pd.Series:
     return out
 
 
-def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, controls: list[str] = (), **boot) -> dict:
+def block_permutation_p(x: np.ndarray, y: np.ndarray, block: int = BLOCK_DAYS, n_perm: int = N_PERM,
+                        seed: int = SEED) -> float:
+    """Two-sided p-value for Spearman's rho: shuffle the order of `block`-day blocks of y."""
+    rx, ry = rankdata(x), rankdata(y)
+    observed = abs(np.corrcoef(rx, ry)[0, 1])
+    blocks = [ry[i:i + block] for i in range(0, len(ry), block)]
+    rng = np.random.default_rng(seed)
+    hits = 0
+    for _ in range(n_perm):
+        shuffled = np.concatenate([blocks[i] for i in rng.permutation(len(blocks))])
+        hits += abs(np.corrcoef(rx, shuffled)[0, 1]) >= observed
+    return (hits + 1) / (n_perm + 1)
+
+
+def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, controls: list[str] = (),
+              n_perm: int = N_PERM, **boot) -> dict:
     """Spearman rho, block-bootstrap CI and the usual p-value for one habit, on days with both.
 
     With controls, both series are first residualized on those fixed effects, fitted on the
@@ -162,9 +185,11 @@ def correlate(daily: pd.DataFrame, habit: str, load: str = LOAD, controls: list[
         pair = pd.DataFrame({load: residualize(pair[load], pair[list(controls)]),
                              habit: residualize(pair[habit], pair[list(controls)])})
     x, y = pair[load].to_numpy(), pair[habit].to_numpy()
-    rho, p = spearmanr(x, y)
+    rho, p_iid = spearmanr(x, y)
     low, high = block_bootstrap_ci(x, y, **boot)
-    return {"rho": float(rho), "ci_low": low, "ci_high": high, "p": float(p), "n": len(pair)}
+    p = block_permutation_p(x, y, n_perm=n_perm) if n_perm else float(p_iid)
+    return {"rho": float(rho), "ci_low": low, "ci_high": high, "p": float(p), "p_iid": float(p_iid),
+            "n": len(pair)}
 
 
 def bh_qvalues(p: pd.Series) -> pd.Series:
@@ -206,7 +231,7 @@ def lagged(daily: pd.DataFrame, habit: str, lags=LAGS, controls: list[str] = SPE
     rows = []
     for k in lags:
         pair = pd.DataFrame({"load": load_res, "habit": habit_res.shift(-k)}).dropna()
-        stats = correlate(pair.rename(columns={"load": load}), "habit", load=load, **boot)
+        stats = correlate(pair.rename(columns={"load": load}), "habit", load=load, n_perm=0, **boot)
         rows.append({"habit": habit, "lag": k, **stats})
     return pd.DataFrame(rows)
 
@@ -239,12 +264,13 @@ def main() -> None:
     tables = all_specs(pd.read_parquet(DAILY))
     tables.to_csv(CORRELATIONS)
     print(f"Spearman correlation with {LOAD}, 95% moving-block bootstrap CI "
-          f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples), Benjamini-Hochberg q within each spec")
+          f"({BLOCK_DAYS}-day blocks, {N_BOOT:,} resamples); p = block permutation ({N_PERM:,} shuffles), "
+          f"p_iid = usual p; Benjamini-Hochberg q within each spec")
     for spec, table in tables.groupby("spec", sort=False):
         shown = table.assign(ci=lambda t: t.apply(lambda r: f"[{r.ci_low:+.2f}, {r.ci_high:+.2f}]", axis=1))
         print(f"\n== {spec} ==")
-        print(shown[["hypothesis", "label", "n", "rho", "ci", "q", "significant"]]
-              .round({"rho": 2}).to_string(formatters={"q": "{:.1e}".format}))
+        print(shown[["hypothesis", "label", "n", "rho", "ci", "p_iid", "p", "q", "significant"]]
+              .round({"rho": 2}).to_string(formatters={c: "{:.1e}".format for c in ("p_iid", "p", "q")}))
         print(f"{int(table.significant.sum())} of {len(table)} habits pass q < {ALPHA}")
     off = coffee_off_campus(pd.read_parquet(DAILY))
     print(f"\nCoffee on days without campus coffee ({MAIN_SPEC}): rho {off['rho']:+.2f} "
