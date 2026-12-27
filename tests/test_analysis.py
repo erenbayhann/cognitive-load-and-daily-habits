@@ -125,3 +125,15 @@ def test_tiktok_detail_uses_only_days_with_watch_history():
     out = tiktok_detail(daily, specs={"raw": [], "fe": ["month", "weekday"]}, n_boot=100)
     assert len(out) == 2 * len(TIKTOK_PAIRS)
     assert (out.n == int(daily.has_tiktok_videos.sum())).all()
+
+
+def test_lag_peaks_where_the_habit_follows_load():
+    from src.analysis import lagged
+    rng = np.random.default_rng(9)
+    days = pd.date_range("2026-01-01", periods=200, name="day")
+    load = pd.Series(rng.normal(size=200), index=days)
+    habit = load.shift(1) + 0.3 * rng.normal(size=200)  # the habit reacts one day after load
+    daily = pd.DataFrame({"load_index": load, "h": habit, "weekday": days.dayofweek})
+    out = lagged(daily, "h", lags=range(-2, 3), n_boot=100).set_index("lag")
+    assert out.rho.idxmax() == 1
+    assert out.loc[1, "rho"] > 0.8 > out.drop(1).rho.abs().max()

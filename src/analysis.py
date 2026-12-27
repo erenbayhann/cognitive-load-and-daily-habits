@@ -24,6 +24,14 @@ flag is itself made of coffee, controlling for it is strict for the coffee
 result: it can only make the coffee association smaller. As a second check, the
 coffee association is also measured on days without any campus coffee.
 
+Timing: lagged cross-correlations compare the load of day t with a habit on
+day t + k, for k = -3 ... +3, under the main specification. Both series are
+residualized first, then shifted; a lag only uses pairs of days that both
+exist. k > 0 asks whether a busy day is followed by a change in the habit
+(for example coffee the next day), k < 0 whether the habit changes before a
+busy day. If the association is strongest at k = 0, the habit moves on the
+same day as the work.
+
 TikTok in the detail window: the main window only has logins. On the 182 days
 that also have the watch history, logins and videos watched (and their night
 shares) are correlated with load side by side, on the same days and under the
@@ -64,6 +72,7 @@ from src.build_daily import DAILY
 from src.paths import PROCESSED, ensure_dirs
 
 CORRELATIONS = PROCESSED / "correlations.csv"
+LAGGED = PROCESSED / "lagged_correlations.csv"
 
 LOAD = "load_index"
 HABITS = {
@@ -183,6 +192,29 @@ def all_specs(daily: pd.DataFrame, specs: dict = SPECS, **kwargs) -> pd.DataFram
                       for name, controls in specs.items()])
 
 
+LAGS = range(-3, 4)
+
+
+def lagged(daily: pd.DataFrame, habit: str, lags=LAGS, controls: list[str] = SPECS[MAIN_SPEC],
+           load: str = LOAD, **boot) -> pd.DataFrame:
+    """Spearman rho between load on day t and the habit on day t + k, for each lag k."""
+    days = add_controls(daily)
+    load_res = residualize(days[load], days[list(controls)])
+    habit_res = residualize(days[habit], days[list(controls)])
+    full = pd.date_range(days.index.min(), days.index.max(), freq="D")
+    load_res, habit_res = load_res.reindex(full), habit_res.reindex(full)
+    rows = []
+    for k in lags:
+        pair = pd.DataFrame({"load": load_res, "habit": habit_res.shift(-k)}).dropna()
+        stats = correlate(pair.rename(columns={"load": load}), "habit", load=load, **boot)
+        rows.append({"habit": habit, "lag": k, **stats})
+    return pd.DataFrame(rows)
+
+
+def lag_table(daily: pd.DataFrame, habits: dict = HABITS, **kwargs) -> pd.DataFrame:
+    return pd.concat([lagged(daily, h, **kwargs) for h in habits], ignore_index=True)
+
+
 TIKTOK_PAIRS = {
     "tiktok_logins": "logins",
     "tiktok_videos": "videos watched",
@@ -222,7 +254,12 @@ def main() -> None:
     print(f"\nTikTok on the same {int(detail.n.iloc[0])} detail-window days: rho with load [95% CI]")
     print(detail.pivot(index="spec", columns="measure", values="value").reindex(SPECS)
           [list(TIKTOK_PAIRS.values())].to_string())
-    print(f"Wrote {CORRELATIONS}")
+    lags = lag_table(pd.read_parquet(DAILY))
+    lags.to_csv(LAGGED, index=False)
+    lags["value"] = lags.apply(lambda r: f"{r.rho:+.2f}{'*' if r.ci_low > 0 or r.ci_high < 0 else ' '}", axis=1)
+    print(f"\nLoad on day t vs habit on day t+k ({MAIN_SPEC}); * = 95% CI excludes 0")
+    print(lags.pivot(index="habit", columns="lag", values="value").reindex(list(HABITS)).to_string())
+    print(f"Wrote {CORRELATIONS} and {LAGGED}")
 
 
 if __name__ == "__main__":
