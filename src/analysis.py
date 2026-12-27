@@ -32,6 +32,13 @@ exist. k > 0 asks whether a busy day is followed by a change in the habit
 busy day. If the association is strongest at k = 0, the habit moves on the
 same day as the work.
 
+Effect size in plain units: busy and calm days are the top and bottom quarter
+of the load index after removing month and weekday means (so each day is busy
+or calm compared with days like it). For each habit the mean on busy and calm
+days is reported with Cliff's delta, the probability that a random busy day
+has a higher value than a random calm day minus the reverse (-1 to +1; |d| <
+0.147 negligible, < 0.33 small, < 0.474 medium, otherwise large).
+
 TikTok in the detail window: the main window only has logins. On the 182 days
 that also have the watch history, logins and videos watched (and their night
 shares) are correlated with load side by side, on the same days and under the
@@ -80,6 +87,7 @@ from src.paths import PROCESSED, ensure_dirs
 
 CORRELATIONS = PROCESSED / "correlations.csv"
 LAGGED = PROCESSED / "lagged_correlations.csv"
+BUSY_CALM = PROCESSED / "busy_vs_calm.csv"
 
 LOAD = "load_index"
 HABITS = {
@@ -240,6 +248,33 @@ def lag_table(daily: pd.DataFrame, habits: dict = HABITS, **kwargs) -> pd.DataFr
     return pd.concat([lagged(daily, h, **kwargs) for h in habits], ignore_index=True)
 
 
+def cliffs_delta(a, b) -> float:
+    """P(a > b) - P(a < b) over all pairs of one value from each group."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    return float(np.sign(a[:, None] - b[None, :]).mean())
+
+
+def delta_size(d: float) -> str:
+    d = abs(d)
+    return "negligible" if d < 0.147 else "small" if d < 0.33 else "medium" if d < 0.474 else "large"
+
+
+def busy_vs_calm(daily: pd.DataFrame, habits: dict = HABITS, controls: list[str] = SPECS[MAIN_SPEC],
+                 load: str = LOAD, share: float = 0.25) -> pd.DataFrame:
+    """Habit means on the busiest and calmest `share` of days (load relative to month and weekday)."""
+    days = add_controls(daily)
+    score = residualize(days[load], days[list(controls)]) if controls else days[load]
+    busy, calm = score >= score.quantile(1 - share), score <= score.quantile(share)
+    rows = []
+    for column, (hypothesis, label) in habits.items():
+        a, b = days.loc[busy, column].dropna(), days.loc[calm, column].dropna()
+        d = cliffs_delta(a, b)
+        rows.append({"habit": column, "label": label, "hypothesis": hypothesis, "busy_mean": a.mean(),
+                     "calm_mean": b.mean(), "n_busy": len(a), "n_calm": len(b), "cliffs_delta": d,
+                     "size": delta_size(d)})
+    return pd.DataFrame(rows).set_index("habit")
+
+
 TIKTOK_PAIRS = {
     "tiktok_logins": "logins",
     "tiktok_videos": "videos watched",
@@ -280,6 +315,12 @@ def main() -> None:
     print(f"\nTikTok on the same {int(detail.n.iloc[0])} detail-window days: rho with load [95% CI]")
     print(detail.pivot(index="spec", columns="measure", values="value").reindex(SPECS)
           [list(TIKTOK_PAIRS.values())].to_string())
+    contrast = busy_vs_calm(pd.read_parquet(DAILY))
+    contrast.to_csv(BUSY_CALM)
+    print(f"\nBusiest vs calmest quarter of days (load relative to {MAIN_SPEC}): mean and Cliff's delta")
+    print(contrast[["label", "n_busy", "n_calm", "busy_mean", "calm_mean", "cliffs_delta", "size"]]
+          .round(2).to_string())
+
     lags = lag_table(pd.read_parquet(DAILY))
     lags.to_csv(LAGGED, index=False)
     lags["value"] = lags.apply(lambda r: f"{r.rho:+.2f}{'*' if r.ci_low > 0 or r.ci_high < 0 else ' '}", axis=1)

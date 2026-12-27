@@ -154,3 +154,21 @@ def test_permutation_is_stricter_than_iid_for_slowly_moving_series():
     rng = np.random.default_rng(12)
     x, y = np.cumsum(rng.normal(size=300)), np.cumsum(rng.normal(size=300))  # unrelated random walks
     assert block_permutation_p(x, y, block=30, n_perm=500) > spearmanr(x, y).pvalue
+
+
+def test_cliffs_delta_by_hand():
+    from src.analysis import cliffs_delta, delta_size
+    assert cliffs_delta([3, 4], [1, 2]) == 1.0
+    assert cliffs_delta([1, 2], [3, 4]) == -1.0
+    assert cliffs_delta([1, 3], [2, 2]) == 0.0  # one pair higher, one lower
+    assert [delta_size(d) for d in (0.1, 0.2, 0.4, 0.6)] == ["negligible", "small", "medium", "large"]
+
+
+def test_busy_vs_calm_uses_top_and_bottom_quarter():
+    from src.analysis import busy_vs_calm
+    days = pd.date_range("2026-01-05", periods=56, name="day")  # 8 full weeks, one month
+    load = np.arange(56, dtype=float)
+    daily = pd.DataFrame({"load_index": load, "coffees": (load >= 28).astype(int)}, index=days)
+    out = busy_vs_calm(daily, habits={"coffees": ("H1", "coffees")}, controls=[]).loc["coffees"]
+    assert out.n_busy == out.n_calm == 14
+    assert out.busy_mean == 1 and out.calm_mean == 0 and out.cliffs_delta == 1.0
