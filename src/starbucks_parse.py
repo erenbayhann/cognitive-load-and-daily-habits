@@ -30,7 +30,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.paths import INTERIM, RAW_STARBUCKS, TIMEZONE, ensure_dirs
-from src.timeutils import analysis_day
+from src.timeutils import DAY_START_HOUR, analysis_day
 
 DAILY = INTERIM / "starbucks_daily.parquet"
 
@@ -51,9 +51,9 @@ def read_events(path: Path = RAW_STARBUCKS) -> pd.DataFrame:
     })
 
 
-def build_daily(events: pd.DataFrame) -> pd.DataFrame:
+def build_daily(events: pd.DataFrame, day_start_hour: int = DAY_START_HOUR) -> pd.DataFrame:
     """One row per covered day: coffees, campus coffees and first-coffee hour."""
-    events = events.assign(day=analysis_day(events.local_time))
+    events = events.assign(day=analysis_day(events.local_time, day_start_hour))
     coffee = events[events.event == COFFEE_EVENT]
     hour = coffee.local_time.dt.hour + coffee.local_time.dt.minute / 60
     daily = pd.DataFrame({

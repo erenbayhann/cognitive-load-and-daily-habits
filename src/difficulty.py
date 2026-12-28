@@ -29,7 +29,7 @@ import re
 
 import pandas as pd
 
-from src.chatgpt_features import TAIL_MINUTES, assign_sessions
+from src.chatgpt_features import SESSION_GAP_MINUTES, TAIL_MINUTES, assign_sessions
 from src.chatgpt_parse import OUTPUT as MESSAGES
 from src.paths import INTERIM, ensure_dirs
 
@@ -86,17 +86,25 @@ def message_signals(text: pd.Series, n_code_blocks: pd.Series) -> pd.DataFrame:
     return out
 
 
-def score_messages(messages: pd.DataFrame) -> pd.DataFrame:
-    """My messages with signals, difficulty and session id."""
-    m = assign_sessions(messages)
+def score_messages(messages: pd.DataFrame, gap_minutes: float = SESSION_GAP_MINUTES,
+                   signals: pd.DataFrame | None = None) -> pd.DataFrame:
+    """My messages with signals, difficulty and session id.
+
+    `signals` can hold the output of `message_signals` for these messages (same index), so
+    the text rules are not re-run when only the sessions or days change.
+    """
+    m = assign_sessions(messages, gap_minutes)
     user = m[m.role == "user"].copy()
-    return user.join(message_signals(user.text, user.n_code_blocks))
+    if signals is None:
+        signals = message_signals(user.text, user.n_code_blocks)
+    return user.join(signals)
 
 
-def daily_difficulty(messages: pd.DataFrame, tail_minutes: float = TAIL_MINUTES) -> pd.DataFrame:
+def daily_difficulty(messages: pd.DataFrame, tail_minutes: float = TAIL_MINUTES,
+                     gap_minutes: float = SESSION_GAP_MINUTES, signals: pd.DataFrame | None = None) -> pd.DataFrame:
     """Daily difficulty features (days without messages are left out; callers reindex)."""
-    m = assign_sessions(messages)
-    scored = score_messages(messages)
+    m = assign_sessions(messages, gap_minutes)
+    scored = score_messages(messages, gap_minutes, signals)
 
     span = m.groupby("session_id").create_time.agg(lambda t: (t.max() - t.min()).total_seconds() / 60)
     sessions = pd.DataFrame({
