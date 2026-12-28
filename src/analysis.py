@@ -39,6 +39,13 @@ days is reported with Cliff's delta, the probability that a random busy day
 has a higher value than a random calm day minus the reverse (-1 to +1; |d| <
 0.147 negligible, < 0.33 small, < 0.474 medium, otherwise large).
 
+Stability (H4): the main-specification correlation is repeated inside each
+term (fall 2025, winter break, spring 2026, summer 2026, fall 2026) and inside
+class weeks versus all other days. Month and weekday are controlled within each
+subset. An association that keeps its sign in every subset is stable; the
+subsets are small, so their intervals are wide and only the overall result is
+tested for significance.
+
 TikTok in the detail window: the main window only has logins. On the 182 days
 that also have the watch history, logins and videos watched (and their night
 shares) are correlated with load side by side, on the same days and under the
@@ -88,6 +95,7 @@ from src.paths import PROCESSED, ensure_dirs
 CORRELATIONS = PROCESSED / "correlations.csv"
 LAGGED = PROCESSED / "lagged_correlations.csv"
 BUSY_CALM = PROCESSED / "busy_vs_calm.csv"
+STABILITY = PROCESSED / "stability.csv"
 
 LOAD = "load_index"
 HABITS = {
@@ -275,6 +283,40 @@ def busy_vs_calm(daily: pd.DataFrame, habits: dict = HABITS, controls: list[str]
     return pd.DataFrame(rows).set_index("habit")
 
 
+TERMS = {"fall_2025": "fall 2025", "winter_2026": "winter break", "spring_2026": "spring 2026",
+         "summer_2026": "summer 2026", "fall_2026": "fall 2026"}
+
+
+def subsets(daily: pd.DataFrame) -> dict[str, pd.Series]:
+    """Day masks for the stability check: each term, then class weeks and the rest."""
+    masks = {label: daily.term == term for term, label in TERMS.items()}
+    masks["class weeks"] = daily.period == "classes"
+    masks["no classes"] = daily.period != "classes"
+    return masks
+
+
+def stability(daily: pd.DataFrame, habits: dict = HABITS, controls: list[str] = SPECS[MAIN_SPEC],
+              **boot) -> pd.DataFrame:
+    """Main-specification rho and 95% CI of each habit inside every subset of days."""
+    days = add_controls(daily)
+    rows = []
+    for subset, mask in subsets(days).items():
+        for column, (hypothesis, label) in habits.items():
+            part = days[mask]
+            if part[column].notna().sum() < 20:  # e.g. TikTok videos before the detail window
+                continue
+            rows.append({"subset": subset, "habit": column, "label": label, "hypothesis": hypothesis,
+                         **correlate(part, column, controls=controls, n_perm=0, **boot)})
+    return pd.DataFrame(rows)
+
+
+def same_sign_share(stab: pd.DataFrame, overall: pd.DataFrame) -> pd.Series:
+    """Per habit: share of terms whose rho has the same sign as the overall rho."""
+    terms = stab[stab.subset.isin(TERMS.values())]
+    sign = np.sign(overall.rho)
+    return terms.groupby("habit").apply(lambda g: float((np.sign(g.rho) == sign[g.name]).mean()))
+
+
 TIKTOK_PAIRS = {
     "tiktok_logins": "logins",
     "tiktok_videos": "videos watched",
@@ -315,6 +357,16 @@ def main() -> None:
     print(f"\nTikTok on the same {int(detail.n.iloc[0])} detail-window days: rho with load [95% CI]")
     print(detail.pivot(index="spec", columns="measure", values="value").reindex(SPECS)
           [list(TIKTOK_PAIRS.values())].to_string())
+    stab = stability(pd.read_parquet(DAILY))
+    stab.to_csv(STABILITY, index=False)
+    main_table = tables[tables.spec == MAIN_SPEC]
+    stab["value"] = stab.apply(lambda r: f"{r.rho:+.2f}{'*' if r.ci_low > 0 or r.ci_high < 0 else ' '}", axis=1)
+    print(f"\nStability ({MAIN_SPEC} within each subset); * = 95% CI excludes 0")
+    shown = stab.pivot(index="habit", columns="subset", values="value").reindex(list(HABITS))
+    shown = shown[[c for c in [*TERMS.values(), "class weeks", "no classes"] if c in shown]]
+    shown["same sign in terms"] = same_sign_share(stab, main_table).map("{:.0%}".format)
+    print(shown.to_string())
+
     contrast = busy_vs_calm(pd.read_parquet(DAILY))
     contrast.to_csv(BUSY_CALM)
     print(f"\nBusiest vs calmest quarter of days (load relative to {MAIN_SPEC}): mean and Cliff's delta")

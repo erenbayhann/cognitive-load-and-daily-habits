@@ -172,3 +172,18 @@ def test_busy_vs_calm_uses_top_and_bottom_quarter():
     out = busy_vs_calm(daily, habits={"coffees": ("H1", "coffees")}, controls=[]).loc["coffees"]
     assert out.n_busy == out.n_calm == 14
     assert out.busy_mean == 1 and out.calm_mean == 0 and out.cliffs_delta == 1.0
+
+
+def test_stability_subsets_and_sign_share():
+    from src.analysis import same_sign_share, stability
+    rng = np.random.default_rng(13)
+    days = pd.date_range("2026-01-01", periods=120, name="day")
+    load = rng.normal(size=120)
+    daily = pd.DataFrame({"load_index": load, "c": load + rng.normal(size=120), "weekday": days.dayofweek,
+                          "campus_coffees": 0, "term": np.repeat(["fall_2025", "spring_2026"], 60),
+                          "period": np.tile(["classes", "break"], 60)}, index=days)
+    stab = stability(daily, habits={"c": ("H1", "C")}, n_boot=100)
+    assert set(stab.subset) == {"fall 2025", "spring 2026", "class weeks", "no classes"}
+    assert (stab.rho > 0).all()
+    overall = pd.DataFrame({"rho": [0.5]}, index=["c"])
+    assert same_sign_share(stab, overall).loc["c"] == 1.0

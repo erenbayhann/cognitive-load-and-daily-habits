@@ -9,6 +9,7 @@ as one of five load levels (quintiles of the index), never a raw value.
   calendar_heatmap.png  every day of the main window as a load level, finals outlined
   forest.png            each habit's correlation with load (main specification), 95% interval
   controls.png          how each correlation changes from raw to every added control
+  stability.png         the main associations inside each term and in class weeks vs the rest
 
 Usage:
     python -m src.figures
@@ -22,7 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS
+from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS, STABILITY, TERMS
 from src.build_daily import DAILY, read_calendar
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
@@ -223,6 +224,37 @@ def controls(tables: pd.DataFrame, path=FIGURES / "controls.png") -> None:
     plt.close(fig)
 
 
+STABILITY_HABITS = ["coffees", "first_coffee_hour", "spotify_pc_minutes", "tiktok_logins"]
+
+
+def stability_plot(stab: pd.DataFrame, overall: pd.DataFrame, path=FIGURES / "stability.png") -> None:
+    """Small multiples: rho with 95% CI per subset, dashed line at the whole-window rho."""
+    order = [*TERMS.values(), "class weeks", "no classes"]
+    x = {name: i + (0.6 if i >= len(TERMS) else 0) for i, name in enumerate(order)}  # gap before the class split
+    fig, axes = plt.subplots(1, len(STABILITY_HABITS), figsize=(13, 3.9), dpi=DPI, sharey=True)
+    for ax, habit in zip(axes, STABILITY_HABITS):
+        part = stab[stab.habit == habit].set_index("subset").reindex(order).dropna(subset=["rho"])
+        xs = [x[n] for n in part.index]
+        clear = ((part.ci_low > 0) | (part.ci_high < 0)).to_numpy()
+        ax.axhline(0, color=INK_2, linewidth=0.8)
+        ax.axhline(overall.loc[habit, "rho"], color=BLUE, linewidth=1, linestyle="--")
+        ax.vlines(xs, part.ci_low, part.ci_high, color=BLUE, linewidth=1.8)
+        ax.scatter(np.array(xs)[clear], part.rho[clear], s=34, color=BLUE, zorder=3)
+        ax.scatter(np.array(xs)[~clear], part.rho[~clear], s=34, color="white", edgecolors=BLUE,
+                   linewidths=1.4, zorder=3)
+        ax.set_xticks(list(x.values()), order, rotation=45, ha="right")
+        style_axes(ax)
+        title(ax, overall.loc[habit, "label"], size=LABEL_SIZE)
+    axes[0].set_ylabel("Spearman correlation with load", fontsize=LABEL_SIZE, color=INK)
+    fig.suptitle("Do the associations hold in every term? (month and weekday controlled within each)",
+                 x=0.01, ha="left", fontsize=11, color=INK)
+    fig.text(0.01, 0.01, "Dashed: whole main window. Line: 95% interval. Filled: interval excludes 0.",
+             fontsize=TICK_SIZE, color=INK_2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
@@ -233,6 +265,8 @@ def main() -> None:
         tables = pd.read_csv(CORRELATIONS, index_col="habit")
         forest(tables[tables.spec == MAIN_SPEC], subtitle="month and weekday controlled")
         controls(tables)
+        if STABILITY.exists():
+            stability_plot(pd.read_csv(STABILITY), tables[tables.spec == MAIN_SPEC])
     else:
         print("Skipped forest.png and controls.png: run `python -m src.analysis` first")
     print(f"Wrote figures to {FIGURES}")
