@@ -35,6 +35,22 @@ consecutive test blocks; every model is trained only on the days before its
 test block (an expanding window) and never sees the future. A fold whose test
 block holds a single class is skipped, because AUC needs both.
 
+Models
+------
+Feature sets are added one step at a time (the "AUC ladder"):
+
+  calendar                          weekday, period, holiday, days to finals
+  + load history                    yesterday's and recent load
+  + habits today                    the same day's coffee, steps, TikTok, music
+  + habits yesterday                the previous day's habits
+  habits only                       today's habits without calendar or history
+
+Each set is fitted with a logistic regression (standardized inputs) and a
+random forest. The score is the ROC AUC on each test block: 0.5 is guessing,
+1.0 is perfect ranking of busy above calm days. If habits add to the AUC of
+calendar + load history, they carry information about the day's load that the
+calendar and recent past do not.
+
 Usage:
     python -m src.ml
 """
@@ -42,8 +58,16 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src.build_daily import DAILY, read_calendar
+from src.paths import PROCESSED, ensure_dirs
+
+ML_RESULTS = PROCESSED / "ml_results.csv"
 
 LOAD = "load_index"
 HABITS = ["coffees", "campus_coffees", "first_coffee_hour", "steps", "headphone_minutes", "tiktok_logins",
@@ -54,6 +78,22 @@ TARGET_WINDOW = 28
 MIN_HISTORY = 7
 N_FOLDS = 5
 MIN_TRAIN_DAYS = 120
+SEED = 210
+
+LADDER = {
+    "calendar": ["calendar"],
+    "+ load history": ["calendar", "load history"],
+    "+ habits today": ["calendar", "load history", "habits today"],
+    "+ habits yesterday": ["calendar", "load history", "habits today", "habits yesterday"],
+    "habits only": ["habits today"],
+}
+
+
+def models() -> dict:
+    return {
+        "logistic regression": make_pipeline(StandardScaler(), LogisticRegression(C=1.0, max_iter=2000)),
+        "random forest": RandomForestClassifier(n_estimators=300, min_samples_leaf=5, random_state=SEED, n_jobs=-1),
+    }
 
 
 def calendar_features(daily: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame:
@@ -122,7 +162,31 @@ def model_data(daily: pd.DataFrame, calendar: pd.DataFrame) -> tuple[dict[str, p
     return {name: frame[keep] for name, frame in groups.items()}, y[keep].astype(int)
 
 
+def evaluate(groups: dict[str, pd.DataFrame], y: pd.Series, ladder: dict = LADDER, folds=None) -> pd.DataFrame:
+    """Test-block AUC of every model on every feature set, one row per fold."""
+    folds = folds if folds is not None else time_series_folds(len(y))
+    rows = []
+    for set_name, parts in ladder.items():
+        X = pd.concat([groups[p] for p in parts], axis=1).to_numpy(dtype=float)
+        for model_name, model in models().items():
+            for k, (train, test) in enumerate(folds, start=1):
+                if y.iloc[test].nunique() < 2 or y.iloc[train].nunique() < 2:
+                    continue
+                model.fit(X[train], y.iloc[train])
+                auc = roc_auc_score(y.iloc[test], model.predict_proba(X[test])[:, 1])
+                rows.append({"features": set_name, "model": model_name, "fold": k, "auc": auc,
+                             "n_features": X.shape[1]})
+    return pd.DataFrame(rows)
+
+
+def summarize(results: pd.DataFrame) -> pd.DataFrame:
+    """Mean and spread of AUC across folds, ladder order kept."""
+    out = results.groupby(["features", "model"], sort=False).auc.agg(["mean", "std", "min", "max", "count"])
+    return out.rename(columns={"count": "folds"})
+
+
 def main() -> None:
+    ensure_dirs()
     daily = pd.read_parquet(DAILY)
     groups, y = model_data(daily, read_calendar())
     for name, frame in groups.items():
@@ -132,6 +196,15 @@ def main() -> None:
         print(f"fold {k}: train {y.index[train[0]]:%Y-%m-%d} - {y.index[train[-1]]:%Y-%m-%d} ({len(train)} days), "
               f"test {y.index[test[0]]:%Y-%m-%d} - {y.index[test[-1]]:%Y-%m-%d} ({len(test)} days, "
               f"{y.iloc[test].mean():.0%} busy)")
+    results = evaluate(groups, y)
+    results.to_csv(ML_RESULTS, index=False)
+    print("\nTest-block ROC AUC across folds (0.5 = guessing)")
+    print(summarize(results).round(3).to_string())
+    pivot = results.pivot_table(index=["model", "fold"], columns="features", values="auc")
+    gain = (pivot["+ habits today"] - pivot["+ load history"]).groupby("model")
+    print("\nAUC gain from adding today's habits to calendar + load history, per fold:")
+    print(gain.agg(lambda g: " ".join(f"{v:+.3f}" for v in g)).to_string())
+    print(f"Wrote {ML_RESULTS}")
 
 
 if __name__ == "__main__":

@@ -81,3 +81,24 @@ def test_folds_train_only_on_the_past():
     assert list(tests) == list(range(100, 300))  # every later day tested exactly once, in order
     for train, test in folds:
         assert train.max() < test.min()
+
+
+def test_ladder_scores_an_informative_feature_above_guessing():
+    from src.ml import evaluate, time_series_folds
+    rng = np.random.default_rng(3)
+    n = 200
+    y = pd.Series(rng.integers(0, 2, n))
+    groups = {"noise": pd.DataFrame({"a": rng.normal(size=n)}),
+              "signal": pd.DataFrame({"b": y + rng.normal(scale=0.5, size=n)})}
+    ladder = {"noise": ["noise"], "signal": ["noise", "signal"]}
+    res = evaluate(groups, y, ladder=ladder, folds=time_series_folds(n, n_folds=3, min_train=80))
+    mean = res.groupby("features").auc.mean()
+    assert mean["signal"] > 0.8 and 0.3 < mean["noise"] < 0.7
+
+
+def test_folds_with_one_class_are_skipped():
+    from src.ml import evaluate
+    y = pd.Series([0, 1] * 30 + [1] * 20)
+    groups = {"x": pd.DataFrame({"a": np.arange(80, dtype=float)})}
+    res = evaluate(groups, y, ladder={"x": ["x"]}, folds=[(np.arange(0, 60), np.arange(60, 80))])
+    assert res.empty
