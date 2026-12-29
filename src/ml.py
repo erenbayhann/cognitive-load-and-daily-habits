@@ -21,6 +21,20 @@ Missing values have a fixed meaning and are filled with constants (no first
 coffee = 24:00, too few songs for a skip rate = 0 with a flag), never with
 statistics computed over the whole period.
 
+Target
+------
+A day is **busy** (1) when its load index is above the median of the previous
+TARGET_WINDOW days, and calm (0) otherwise. The threshold uses only the past,
+and comparing each day with its own recent weeks removes the long-run rise of
+ChatGPT use without looking ahead. Days without enough history are dropped.
+
+Validation
+----------
+Time-series cross-validation: the days are split in time order into N_FOLDS
+consecutive test blocks; every model is trained only on the days before its
+test block (an expanding window) and never sees the future. A fold whose test
+block holds a single class is skipped, because AUC needs both.
+
 Usage:
     python -m src.ml
 """
@@ -36,6 +50,10 @@ HABITS = ["coffees", "campus_coffees", "first_coffee_hour", "steps", "headphone_
           "tiktok_night_login_share", "spotify_phone_minutes", "spotify_pc_minutes", "spotify_skip_rate"]
 PERIODS = ["pre_term", "classes", "finals", "break", "summer"]
 NO_COFFEE_HOUR = 24.0  # "first coffee at midnight" = no coffee that day
+TARGET_WINDOW = 28
+MIN_HISTORY = 7
+N_FOLDS = 5
+MIN_TRAIN_DAYS = 120
 
 
 def calendar_features(daily: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame:
@@ -83,12 +101,37 @@ def build_features(daily: pd.DataFrame, calendar: pd.DataFrame) -> dict[str, pd.
     }
 
 
+def busy_target(daily: pd.DataFrame, load: str = LOAD, window: int = TARGET_WINDOW,
+                min_history: int = MIN_HISTORY) -> pd.Series:
+    """1 if load is above the median of the previous `window` days, 0 if not, NaN without history."""
+    threshold = daily[load].shift(1).rolling(window, min_periods=min_history).median()
+    return (daily[load] > threshold).astype(float).where(threshold.notna())
+
+
+def time_series_folds(n: int, n_folds: int = N_FOLDS, min_train: int = MIN_TRAIN_DAYS) -> list[tuple]:
+    """(train, test) index arrays: test blocks in time order after `min_train` days, train = all earlier days."""
+    edges = np.linspace(min_train, n, n_folds + 1).astype(int)
+    return [(np.arange(0, a), np.arange(a, b)) for a, b in zip(edges[:-1], edges[1:])]
+
+
+def model_data(daily: pd.DataFrame, calendar: pd.DataFrame) -> tuple[dict[str, pd.DataFrame], pd.Series]:
+    """Feature groups and target on the days that have a target and complete features."""
+    groups = build_features(daily, calendar)
+    y = busy_target(daily)
+    keep = y.notna() & pd.concat(groups.values(), axis=1).notna().all(axis=1)
+    return {name: frame[keep] for name, frame in groups.items()}, y[keep].astype(int)
+
+
 def main() -> None:
     daily = pd.read_parquet(DAILY)
-    groups = build_features(daily, read_calendar())
+    groups, y = model_data(daily, read_calendar())
     for name, frame in groups.items():
-        print(f"{name:17s} {frame.shape[1]:3d} features, {int(frame.isna().any(axis=1).sum())} days with a gap "
-              f"(first days of the window)")
+        print(f"{name:17s} {frame.shape[1]:3d} features")
+    print(f"Target: {len(y)} days, {y.mean():.0%} busy (load above the median of the previous {TARGET_WINDOW} days)")
+    for k, (train, test) in enumerate(time_series_folds(len(y)), start=1):
+        print(f"fold {k}: train {y.index[train[0]]:%Y-%m-%d} - {y.index[train[-1]]:%Y-%m-%d} ({len(train)} days), "
+              f"test {y.index[test[0]]:%Y-%m-%d} - {y.index[test[-1]]:%Y-%m-%d} ({len(test)} days, "
+              f"{y.iloc[test].mean():.0%} busy)")
 
 
 if __name__ == "__main__":

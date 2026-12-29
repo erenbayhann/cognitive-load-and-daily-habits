@@ -58,3 +58,26 @@ def test_days_to_finals_and_missing_values():
     today = groups["habits today"]
     assert today.first_coffee_hour_today.iloc[3] == NO_COFFEE_HOUR
     assert today.skip_rate_missing_today.iloc[4] == 1 and today.spotify_skip_rate_today.iloc[4] == 0
+
+
+def test_busy_target_compares_with_the_past_only():
+    from src.ml import busy_target
+    days = pd.date_range("2026-01-01", periods=10, name="day")
+    daily = pd.DataFrame({"load_index": [1, 2, 3, 4, 5, 6, 7, 0, 9, 9]}, index=days, dtype=float)
+    y = busy_target(daily, window=7, min_history=7)
+    assert y.iloc[:7].isna().all()  # not enough history yet
+    assert y.iloc[7] == 0  # 0 is below the median of days 1-7 (4)
+    assert y.iloc[8] == 1
+    future = daily.copy()
+    future.loc[days[9], "load_index"] = -100.0  # a later day must not move an earlier label
+    assert busy_target(future, window=7, min_history=7).iloc[8] == 1
+
+
+def test_folds_train_only_on_the_past():
+    from src.ml import time_series_folds
+    folds = time_series_folds(300, n_folds=4, min_train=100)
+    assert len(folds) == 4
+    tests = np.concatenate([t for _, t in folds])
+    assert list(tests) == list(range(100, 300))  # every later day tested exactly once, in order
+    for train, test in folds:
+        assert train.max() < test.min()
