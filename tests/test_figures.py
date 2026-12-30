@@ -54,3 +54,12 @@ def test_controls_plot_draws_every_spec(tmp_path):
     path = tmp_path / "controls.png"
     controls(pd.DataFrame(rows).set_index("habit"), path=path)
     assert path.stat().st_size > 0
+
+
+def test_auc_ladder_draws_every_step(tmp_path):
+    from src.figures import MODEL_COLORS, auc_ladder
+    from src.ml import LADDER
+    rows = [{"features": f, "model": m, "fold": k, "auc": 0.6} for f in LADDER for m in MODEL_COLORS for k in (1, 2)]
+    path = tmp_path / "ladder.png"
+    auc_ladder(pd.DataFrame(rows), path=path)
+    assert path.stat().st_size > 0

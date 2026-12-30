@@ -10,6 +10,7 @@ as one of five load levels (quintiles of the index), never a raw value.
   forest.png            each habit's correlation with load (main specification), 95% interval
   controls.png          how each correlation changes from raw to every added control
   stability.png         the main associations inside each term and in class weeks vs the rest
+  auc_ladder.png        how well busy days can be predicted as feature groups are added
 
 Usage:
     python -m src.figures
@@ -25,10 +26,11 @@ import pandas as pd
 
 from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS, STABILITY, TERMS
 from src.build_daily import DAILY, read_calendar
+from src.ml import LADDER, ML_RESULTS
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
 from src.paths import FIGURES, ensure_dirs
-from src.plot_style import BAND, BLUE, DPI, GRID, INK, INK_2, LABEL_SIZE, SEQUENTIAL, SERIES, TICK_SIZE, \
+from src.plot_style import BAND, BLUE, DPI, GRID, INK, INK_2, LABEL_SIZE, ORANGE, SEQUENTIAL, SERIES, TICK_SIZE, \
     bare_axes, style_axes, title
 MIN_DAYS_IN_MONTH = 10  # leave out the export's partial first and last months
 
@@ -255,6 +257,42 @@ def stability_plot(stab: pd.DataFrame, overall: pd.DataFrame, path=FIGURES / "st
     plt.close(fig)
 
 
+MODEL_COLORS = {"logistic regression": BLUE, "random forest": ORANGE}
+
+
+def auc_ladder(results: pd.DataFrame, path=FIGURES / "auc_ladder.png") -> None:
+    """Test-block AUC per feature set: one dot per fold, mean as a bar mark, for each model."""
+    steps = list(LADDER)
+    fig, ax = plt.subplots(figsize=(10, 4.8), dpi=DPI)
+    ax.axhline(0.5, color=INK_2, linewidth=0.8, linestyle="--")
+    ax.annotate("guessing", (len(steps) - 0.5, 0.5), xytext=(0, 3), textcoords="offset points",
+                ha="right", va="bottom", fontsize=TICK_SIZE, color=INK_2)
+    ax.axvspan(len(steps) - 1.5, len(steps) - 0.5, color=BAND, linewidth=0)
+    for k, (model, color) in enumerate(MODEL_COLORS.items()):
+        part = results[results.model == model]
+        offset = (k - 0.5) * 0.26
+        for i, step in enumerate(steps):
+            aucs = part[part.features == step].auc
+            ax.scatter(np.full(len(aucs), i + offset), aucs, s=14, color=color, alpha=0.45, linewidths=0)
+            mean = aucs.mean()
+            ax.plot([i + offset - 0.1, i + offset + 0.1], [mean, mean], color=color, linewidth=3,
+                    solid_capstyle="round", label=model if i == 0 else None)
+            ax.annotate(f"{mean:.2f}", (i + offset, mean), xytext=(0, 6), textcoords="offset points",
+                        ha="center", fontsize=TICK_SIZE, color=INK)
+    ax.set_xticks(range(len(steps)), steps)
+    ax.set_xlim(-0.5, len(steps) - 0.5)
+    ax.set_ylim(0.4, 0.9)
+    ax.set_ylabel("ROC AUC on later, unseen days", fontsize=LABEL_SIZE, color=INK)
+    style_axes(ax)
+    ax.legend(frameon=False, fontsize=TICK_SIZE, loc="upper left")
+    title(ax, "Predicting busy days: each step adds a feature group")
+    fig.text(0.01, 0.01, "Dots: the five time-ordered test blocks. Bar: their mean. "
+             "Grey column: habits alone, without calendar or load history.", fontsize=TICK_SIZE, color=INK_2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
@@ -269,6 +307,10 @@ def main() -> None:
             stability_plot(pd.read_csv(STABILITY), tables[tables.spec == MAIN_SPEC])
     else:
         print("Skipped forest.png and controls.png: run `python -m src.analysis` first")
+    if ML_RESULTS.exists():
+        auc_ladder(pd.read_csv(ML_RESULTS))
+    else:
+        print("Skipped auc_ladder.png: run `python -m src.ml` first")
     print(f"Wrote figures to {FIGURES}")
 
 
