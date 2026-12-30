@@ -51,6 +51,20 @@ random forest. The score is the ROC AUC on each test block: 0.5 is guessing,
 calendar + load history, they carry information about the day's load that the
 calendar and recent past do not.
 
+Which features matter
+---------------------
+For the best feature set (calendar + load history + habits today, logistic
+regression):
+
+  permutation importance  on each test block, one feature's values are shuffled
+                          across days and the drop in AUC is measured (averaged
+                          over N_REPEATS shuffles and over folds). Only test
+                          days are shuffled, so it measures what the model
+                          learned from the past and uses on new days.
+  coefficients            the logistic model fitted on all days, on standardized
+                          features: the change in log-odds of a busy day for one
+                          standard deviation more of the feature.
+
 Usage:
     python -m src.ml
 """
@@ -68,6 +82,7 @@ from src.build_daily import DAILY, read_calendar
 from src.paths import PROCESSED, ensure_dirs
 
 ML_RESULTS = PROCESSED / "ml_results.csv"
+ML_IMPORTANCE = PROCESSED / "ml_importance.csv"
 
 LOAD = "load_index"
 HABITS = ["coffees", "campus_coffees", "first_coffee_hour", "steps", "headphone_minutes", "tiktok_logins",
@@ -79,6 +94,8 @@ MIN_HISTORY = 7
 N_FOLDS = 5
 MIN_TRAIN_DAYS = 120
 SEED = 210
+BEST_SET = "+ habits today"
+N_REPEATS = 30
 
 LADDER = {
     "calendar": ["calendar"],
@@ -179,6 +196,39 @@ def evaluate(groups: dict[str, pd.DataFrame], y: pd.Series, ladder: dict = LADDE
     return pd.DataFrame(rows)
 
 
+def permutation_importance(groups: dict[str, pd.DataFrame], y: pd.Series, parts: list[str],
+                           n_repeats: int = N_REPEATS, folds=None, seed: int = SEED) -> pd.DataFrame:
+    """Mean drop in test-block AUC when one feature is shuffled, logistic regression."""
+    X = pd.concat([groups[p] for p in parts], axis=1)
+    folds = folds if folds is not None else time_series_folds(len(y))
+    rng = np.random.default_rng(seed)
+    drops = {c: [] for c in X.columns}
+    for train, test in folds:
+        if y.iloc[test].nunique() < 2:
+            continue
+        model = models()["logistic regression"].fit(X.iloc[train].to_numpy(float), y.iloc[train])
+        Xt = X.iloc[test].to_numpy(float)
+        base = roc_auc_score(y.iloc[test], model.predict_proba(Xt)[:, 1])
+        for j, column in enumerate(X.columns):
+            for _ in range(n_repeats):
+                shuffled = Xt.copy()
+                shuffled[:, j] = rng.permutation(shuffled[:, j])
+                drops[column].append(base - roc_auc_score(y.iloc[test], model.predict_proba(shuffled)[:, 1]))
+    group_of = {c: p for p in parts for c in groups[p].columns}
+    return pd.DataFrame({
+        "group": [group_of[c] for c in X.columns],
+        "importance": [np.mean(drops[c]) for c in X.columns],
+        "importance_sd": [np.std(drops[c]) for c in X.columns],
+    }, index=X.columns).sort_values("importance", ascending=False)
+
+
+def coefficients(groups: dict[str, pd.DataFrame], y: pd.Series, parts: list[str]) -> pd.Series:
+    """Standardized logistic-regression coefficients fitted on all days (descriptive)."""
+    X = pd.concat([groups[p] for p in parts], axis=1)
+    model = models()["logistic regression"].fit(X.to_numpy(float), y)
+    return pd.Series(model[-1].coef_[0], index=X.columns, name="coefficient")
+
+
 def summarize(results: pd.DataFrame) -> pd.DataFrame:
     """Mean and spread of AUC across folds, ladder order kept."""
     out = results.groupby(["features", "model"], sort=False).auc.agg(["mean", "std", "min", "max", "count"])
@@ -204,7 +254,14 @@ def main() -> None:
     gain = (pivot["+ habits today"] - pivot["+ load history"]).groupby("model")
     print("\nAUC gain from adding today's habits to calendar + load history, per fold:")
     print(gain.agg(lambda g: " ".join(f"{v:+.3f}" for v in g)).to_string())
-    print(f"Wrote {ML_RESULTS}")
+    importance = permutation_importance(groups, y, LADDER[BEST_SET])
+    importance["coefficient"] = coefficients(groups, y, LADDER[BEST_SET])
+    importance.to_csv(ML_IMPORTANCE)
+    print(f"\nWhat the best model ({BEST_SET}, logistic regression) relies on: AUC drop when shuffled, "
+          f"and standardized coefficient")
+    print(importance.head(12).round(3).to_string())
+    print("Total importance by group:", importance.groupby("group").importance.sum().round(3).to_dict())
+    print(f"Wrote {ML_RESULTS} and {ML_IMPORTANCE}")
 
 
 if __name__ == "__main__":

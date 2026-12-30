@@ -102,3 +102,16 @@ def test_folds_with_one_class_are_skipped():
     groups = {"x": pd.DataFrame({"a": np.arange(80, dtype=float)})}
     res = evaluate(groups, y, ladder={"x": ["x"]}, folds=[(np.arange(0, 60), np.arange(60, 80))])
     assert res.empty
+
+
+def test_importance_ranks_the_informative_feature_first():
+    from src.ml import coefficients, permutation_importance, time_series_folds
+    rng = np.random.default_rng(4)
+    n = 200
+    y = pd.Series(rng.integers(0, 2, n))
+    groups = {"g": pd.DataFrame({"signal": y + rng.normal(scale=0.7, size=n), "noise": rng.normal(size=n)})}
+    imp = permutation_importance(groups, y, ["g"], n_repeats=10, folds=time_series_folds(n, n_folds=2, min_train=100))
+    assert imp.index[0] == "signal" and imp.loc["signal", "importance"] > 0.1
+    assert abs(imp.loc["noise", "importance"]) < 0.05
+    coef = coefficients(groups, y, ["g"])
+    assert coef["signal"] > 0 and abs(coef["noise"]) < coef["signal"]
