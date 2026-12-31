@@ -1,9 +1,9 @@
 # Findings: how my habits move with cognitive load
 
-*Draft of the statistical results (28 Dec 2026). The machine-learning results (H5)
-follow in a later section.*
+*Statistical results (28 Dec 2026) and machine learning (31 Dec 2026).*
 
-All numbers come from `python -m src.analysis` and `python -m src.robustness`.
+All numbers come from `python -m src.analysis`, `python -m src.robustness`,
+`python -m src.ml` and `python -m src.day_types`.
 They cover the main window, **22 Sep 2025 – 20 Nov 2026 (425 days)**. The load
 index and the daily table are described in [methodology.md](methodology.md) and
 [data_dictionary.md](data_dictionary.md). This is an observational study of one
@@ -33,7 +33,7 @@ long-run trends are removed.
 | H2 Load ↑ → TikTok ↓ | **Not supported.** The raw link comes from opposite long-run trends |
 | H3 Steps, headphones, music | **Partly.** More music on the computer; no link for steps, headphones or phone listening |
 | H4 Associations hold across periods | **Supported for coffee:** positive in every term, with and without classes |
-| H5 Habits help predict busy days | Machine-learning section, to follow |
+| H5 Habits help predict busy days | **Supported, modestly.** Habits alone beat guessing (AUC 0.61), and the model relies on the same three habits |
 
 ## 1. Associations with load
 
@@ -185,6 +185,57 @@ Two checks on the index itself:
   `notebooks/02_eda.ipynb` and the calendar heatmap).
 - **It does not depend on how it is built.** PCA, time-only and rank versions
   agree with it at ρ ≥ 0.97.
+
+## 9. Predicting busy days (H5)
+
+Can a model tell a busy day from a calm one from what I did that day? Details
+and tables: [notebooks/04_ml.ipynb](../notebooks/04_ml.ipynb).
+
+- **Target:** busy = load above the median of the previous 28 days (past only;
+  52% of 418 days).
+- **Features:** calendar, yesterday's and recent load, and the day's habits,
+  all known by that evening. Today's ChatGPT activity is never used. A unit test
+  checks that rewriting every future value changes no past feature.
+- **Validation:** five consecutive test blocks; every model is trained only on
+  earlier days.
+
+| Features | Logistic regression | Random forest |
+|---|---|---|
+| calendar | 0.57 | 0.55 |
+| + load history | 0.67 | 0.68 |
+| **+ habits today** | **0.69** | 0.67 |
+| + habits yesterday | 0.66 | 0.65 |
+| **habits only** | **0.61** | **0.61** |
+
+ROC AUC on later, unseen days (0.5 = guessing).
+
+- **Habits alone carry information:** AUC 0.61, above guessing in every test
+  block.
+- **Recent load is the strongest predictor**, because busy days come in runs.
+  Today's habits add a little on top of it.
+- **The model finds the same three habits.** Shuffling them on the test days
+  costs the most AUC among the eleven habits: coffee (0.041, second only to
+  yesterday's load), music on the computer (0.012) and the time of the first
+  coffee (0.007). These are the same three, with the same directions, as the
+  correlations, found by a different method.
+
+![AUC ladder](../figures/auc_ladder.png)
+
+**Day types.** Clustering the days on habits alone (KMeans; k = 3 is the most
+stable choice) gives three kinds of day:
+
+| Day type | Days | Coffees | Steps | Headphones (min) | Load (month and weekday removed) |
+|---|---|---|---|---|---|
+| **coffee at the desk** | 177 | 1.95 | 7,276 | 2 | **+0.16** |
+| music on the move | 118 | 1.77 | 9,577 | 91 | +0.03 |
+| **no-coffee day** | 130 | 0.24 | 7,514 | 30 | **−0.25** |
+
+Load differs clearly between the types (Kruskal-Wallis p = 6 × 10⁻⁵). The
+share of coffee-at-the-desk days grows over the year: about a quarter of days in
+autumn 2025, and up to two thirds by summer 2026. The clusters describe
+tendencies rather than sharply separated groups (silhouette ≈ 0.19).
+
+![Day types](../figures/day_types.png)
 
 ## Limitations
 
