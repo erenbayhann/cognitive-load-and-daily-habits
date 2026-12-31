@@ -11,6 +11,7 @@ as one of five load levels (quintiles of the index), never a raw value.
   controls.png          how each correlation changes from raw to every added control
   stability.png         the main associations inside each term and in class weeks vs the rest
   auc_ladder.png        how well busy days can be predicted as feature groups are added
+  day_types.png         share of each day type per month, and the load of each type
 
 Usage:
     python -m src.figures
@@ -26,6 +27,7 @@ import pandas as pd
 
 from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS, STABILITY, TERMS
 from src.build_daily import DAILY, read_calendar
+from src.day_types import DAY_TYPES, compare_load
 from src.ml import LADDER, ML_RESULTS
 from src.chatgpt_features import DAILY as CHATGPT_DAILY
 from src.load_index import MAIN_START
@@ -293,6 +295,49 @@ def auc_ladder(results: pd.DataFrame, path=FIGURES / "auc_ladder.png") -> None:
     plt.close(fig)
 
 
+TYPE_ORDER = ["coffee at the desk", "music on the move", "no-coffee day"]
+
+
+def day_types_plot(daily: pd.DataFrame, types: pd.Series, path=FIGURES / "day_types.png") -> None:
+    """Left: monthly share of days per type (stacked). Right: mean load of each type."""
+    order = [t for t in TYPE_ORDER if t in set(types)] + sorted(set(types) - set(TYPE_ORDER))
+    colors = dict(zip(order, SERIES))
+    share = pd.crosstab(types.index.to_period("M"), types, normalize="index").reindex(columns=order, fill_value=0)
+    table, p = compare_load(daily, types)
+    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 4.6), dpi=DPI, gridspec_kw={"width_ratios": [3, 1.1]})
+    x = np.arange(len(share))
+    bottom = np.zeros(len(share))
+    for t in order:
+        left.bar(x, share[t] * 100, bottom=bottom * 100, width=0.82, color=colors[t], label=t,
+                 edgecolor="white", linewidth=1.5)
+        bottom += share[t].to_numpy()
+    left.set_xticks(x, [m.strftime("%b\n%Y") if m.month == 1 or i == 0 else m.strftime("%b")
+                        for i, m in enumerate(share.index.to_timestamp())])
+    left.set_ylim(0, 100)
+    left.set_ylabel("share of days in the month (%)", fontsize=LABEL_SIZE, color=INK)
+    style_axes(left)
+    left.legend(frameon=False, fontsize=TICK_SIZE, ncol=3, loc="upper left", bbox_to_anchor=(0, -0.14))
+    title(left, "Three kinds of day, found from my habits alone")
+
+    rows = table.reindex(order)
+    y = np.arange(len(rows))
+    right.barh(y, rows.load_relative, color=[colors[t] for t in order], height=0.6)
+    right.axvline(0, color=INK_2, linewidth=0.8)
+    for yi, v in zip(y, rows.load_relative):
+        right.annotate(f"{v:+.2f}", (v, yi), xytext=(4 if v >= 0 else -4, 0), textcoords="offset points",
+                       ha="left" if v >= 0 else "right", va="center", fontsize=TICK_SIZE, color=INK)
+    right.set_yticks(y, order)
+    span = rows.load_relative.abs().max()
+    right.set_xlim(min(rows.load_relative.min(), 0) - 0.35 * span, max(rows.load_relative.max(), 0) + 0.35 * span)
+    right.invert_yaxis()
+    style_axes(right, grid="x")
+    right.set_xlabel("mean load, month and weekday removed", fontsize=LABEL_SIZE, color=INK)
+    title(right, f"Load by day type (p = {p:.0e})", size=LABEL_SIZE)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
@@ -307,6 +352,11 @@ def main() -> None:
             stability_plot(pd.read_csv(STABILITY), tables[tables.spec == MAIN_SPEC])
     else:
         print("Skipped forest.png and controls.png: run `python -m src.analysis` first")
+    if DAY_TYPES.exists():
+        types = pd.read_csv(DAY_TYPES, index_col=0, parse_dates=True).day_type
+        day_types_plot(daily.loc[types.index], types)
+    else:
+        print("Skipped day_types.png: run `python -m src.day_types` first")
     if ML_RESULTS.exists():
         auc_ladder(pd.read_csv(ML_RESULTS))
     else:

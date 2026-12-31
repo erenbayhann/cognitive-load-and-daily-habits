@@ -63,3 +63,16 @@ def test_auc_ladder_draws_every_step(tmp_path):
     path = tmp_path / "ladder.png"
     auc_ladder(pd.DataFrame(rows), path=path)
     assert path.stat().st_size > 0
+
+
+def test_day_types_plot_draws_monthly_shares(tmp_path):
+    import numpy as np
+    from src.figures import TYPE_ORDER, day_types_plot
+    days = pd.date_range("2026-01-01", periods=90, name="day")
+    rng = np.random.default_rng(0)
+    daily = pd.DataFrame({"load_index": rng.normal(size=90), "coffees": 1, "steps": 5000,
+                          "headphone_minutes": 10.0, "weekday": days.dayofweek}, index=days)
+    types = pd.Series(np.tile(TYPE_ORDER, 30), index=days, name="day_type")
+    path = tmp_path / "types.png"
+    day_types_plot(daily, types, path=path)
+    assert path.stat().st_size > 0
