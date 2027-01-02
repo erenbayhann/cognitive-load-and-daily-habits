@@ -31,67 +31,90 @@ listening show no reliable link with my workload.
 *One person, observed for a year: these habits move together with my workload,
 and nothing here claims that one causes the other.*
 
-## Data
+## How do you measure a mind?
 
-All data is my own, exported from the services below. Every source is parsed by
-its own module in `src/`. Each source is then checked for consistency, and
-independent sources are compared against each other.
+ChatGPT is where my thinking work happens, and every message has a timestamp.
+From 70,000 messages, five daily measures are built:
 
-| Source | What I use | Coverage |
-|---|---|---|
-| ChatGPT export | Message times, lengths and difficulty signals; estimated active time | Feb 2024 – Dec 2026 |
-| TikTok export | Login history (app sessions per day), watch history (videos per day), night-time shares | logins Sep 2025 – Nov 2026, videos May – Nov 2026 |
-| Apple Health | Steps; headphone listening time and sound level | 2018 – Dec 2026 |
-| Starbucks app | Coffees bought, on or off campus, time of the first coffee | Sep 2024 – Nov 2026 |
-| Spotify extended history | Listening time on phone and computer, skip rate | Mar 2023 – Dec 2026 |
-| Academic calendar | Terms, finals, breaks and holidays ([data/calendar.csv](data/calendar.csv)) | Sep 2025 – Jan 2027 |
+1. **Time**: minutes in working sessions (a pause over 15 minutes ends one)
+2. **Messages** I sent, and **characters** I typed (pasted text capped)
+3. **Conversations**: how many different problems I worked on
+4. **Difficulty**: time weighted by code, debugging, math and coursework,
+   detected by simple keyword rules in English and Turkish. No text ever leaves
+   my machine.
 
-Only the fields needed are read: no message text leaves the machine, and IP
-addresses, device names, store names, song titles and contacts are never stored.
-The checks, for example, confirm that TikTok times are in UTC, that the daily
-count of TikTok logins tracks the number of videos watched, and that Spotify
-listening on the phone agrees with Health headphone time.
-
-![Coverage of each data source by month](figures/coverage.png)
-
-### Analysis windows
-
-A **day** runs from 05:00 to 04:59 Istanbul time, the quietest hour of my
-ChatGPT use, so a late night of work counts for the day it belongs to.
-
-| Window | Dates | Days | Use |
-|---|---|---|---|
-| **Main** | 22 Sep 2025 – 20 Nov 2026 | 425 | All analysis. Every source covers every day; TikTok is measured by daily logins |
-| **Detail** | 23 May – 20 Nov 2026 | 182 | TikTok watch history is available: checks that logins stand in for watching |
-
-The main window starts when I began using ChatGPT almost every day. Before
-that, use was too sparse to measure a daily load.
-
-![ChatGPT use by month](figures/adoption.png)
-
-All sources are merged into one table with one row per day, plus labels for the
-academic period (classes, finals, break, summer), the weekday and the phone
-that recorded Health data. Each column is described in the
-[data dictionary](docs/data_dictionary.md).
-
-**Privacy:** raw exports and derived daily tables stay on my machine and are not in this repository.
-Only code, figures and summary results are published. Figures show monthly, weekly or other
-aggregated values; the calendar heatmap shows each day only as one of five load levels.
-
-## Cognitive load index
-
-The index combines five daily measures of my ChatGPT work: active minutes,
-messages, characters typed, conversations, and minutes weighted by difficulty
-(code, debugging, math and course-related signals). Each is log-transformed and
-standardized, and the index is their mean. Alternative constructions (PCA,
-time only, ranks) agree with it at ρ ≥ 0.97. The full method is in
+Each measure is log-transformed and standardized; the **mental workload index**
+is their mean, one value per day. A day runs from 05:00 to 04:59, because 05:00
+is the quietest hour of my ChatGPT use. Full method:
 [docs/methodology.md](docs/methodology.md).
 
-![Every day of the main window by load level](figures/calendar_heatmap.png)
+**Does it measure what it should?** It knows my academic calendar without being
+told: it climbs in the weeks before finals and drops sharply the week they end
+(−1.2 in fall, −0.9 in spring). PCA, time-only and rank versions of the index
+agree with it at ρ ≥ 0.97.
 
-## Results
+![Every day of the main window by workload level](figures/calendar_heatmap.png)
 
-*Coming soon.*
+## The data
+
+All of it is my own, from six sources, over 425 days (22 Sep 2025 – 20 Nov 2026):
+
+| Source | What I use |
+|---|---|
+| ChatGPT | message times, lengths and difficulty → the workload index |
+| Starbucks app | coffees, campus or not, time of the first coffee |
+| Apple Health | steps, headphone (AirPods) listening time |
+| Spotify | listening on computer and phone, skips |
+| TikTok | app sessions per day; videos watched (last six months) |
+| Academic calendar | classes, finals, breaks, holidays ([data/calendar.csv](data/calendar.csv)) |
+
+Every source has its own parser and checks. One check caught a real trap:
+TikTok stores its times in UTC, which would have put my late-night scrolling on
+the wrong day. Independent sources confirm each other, too: Spotify on my phone
+agrees with headphone time from Health (ρ = 0.79 on days with headphones).
+Every column of the daily table is described in the
+[data dictionary](docs/data_dictionary.md).
+
+![Which data covers which months](figures/coverage.png)
+
+## What moves with my workload, and what doesn't
+
+| Moves with it | Doesn't |
+|---|---|
+| ☕ more coffee (ρ = +0.28) | 📱 TikTok |
+| ⏰ earlier first coffee (ρ = −0.18) | 🚶 steps |
+| 🎧 music on the computer (ρ = +0.18) | 🎧 AirPods time, music on the phone |
+
+Every correlation removes month and weekday effects first, and only these three
+survive the correction for testing ten habits at once.
+
+**The TikTok trap.** At first sight I use TikTok less on busy days (ρ = −0.24).
+But over the year my ChatGPT use went up while my TikTok use went down, from
+about 46 sessions a day in autumn 2025 to about 28 a year later. Within the same month, busy and calm days look
+the same (ρ = −0.08). The same holds for videos watched.
+
+**Music changes place, not amount.** On hard days I don't listen to more music
+overall; it moves from my phone to my computer.
+
+![Which associations survive the controls](figures/controls.png)
+
+## Is it real?
+
+- **In every semester.** Coffee goes up with workload in all five terms, about
+  as much with classes (+0.30) as without (+0.25).
+- **Not just being on campus.** On days without any campus coffee, the link is
+  still there (+0.22).
+- **On the same day.** The association is strongest on the day itself, not the
+  day before or after.
+- **Whatever the method.** 192 combinations of day boundary, session rule,
+  index and controls: positive and significant in every one (ρ from +0.21 to
+  +0.35).
+- **Honest tests.** Busy days come in runs, so intervals and p-values use
+  7-day blocks instead of treating days as independent.
+
+![Coffee across all 192 specifications](figures/spec_curve.png)
+
+Numbers, tables and the rest of the figures: [docs/findings.md](docs/findings.md).
 
 ## Repository layout
 
