@@ -12,6 +12,7 @@ as one of five load levels (quintiles of the index), never a raw value.
   stability.png         the main associations inside each term and in class weeks vs the rest
   auc_ladder.png        how well busy days can be predicted as feature groups are added
   day_types.png         share of each day type per month, and the load of each type
+  hero.png              the headline: hardest vs calmest days in coffee, first coffee and desk music
 
 Usage:
     python -m src.figures
@@ -25,7 +26,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.analysis import CORRELATIONS, MAIN_SPEC, SPECS, STABILITY, TERMS
+from src.analysis import BUSY_CALM, CORRELATIONS, MAIN_SPEC, SPECS, STABILITY, TERMS
 from src.build_daily import DAILY, read_calendar
 from src.day_types import DAY_TYPES, compare_load
 from src.ml import LADDER, ML_RESULTS
@@ -338,6 +339,59 @@ def day_types_plot(daily: pd.DataFrame, types: pd.Series, path=FIGURES / "day_ty
     plt.close(fig)
 
 
+def clock(hour: float) -> str:
+    h, m = divmod(round(hour * 60), 60)
+    return f"{h:02d}:{m:02d}"
+
+
+def hero(contrast: pd.DataFrame, path=FIGURES / "hero.png") -> None:
+    """Three panels: calmest vs hardest quarter of days (load relative to month and weekday)."""
+    busy, calm = BLUE, "#b8b8b8"
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.6), dpi=DPI, gridspec_kw={"width_ratios": [1, 1.3, 1]})
+
+    def bars(ax, row, fmt, label):
+        values = [contrast.loc[row, "calm_mean"], contrast.loc[row, "busy_mean"]]
+        ax.bar([0, 1], values, color=[calm, busy], width=0.62)
+        for x, v in zip([0, 1], values):
+            ax.annotate(fmt(v), (x, v), xytext=(0, 5), textcoords="offset points", ha="center",
+                        fontsize=15, fontweight="bold", color=INK)
+        ax.set_xticks([0, 1], ["calmest days", "hardest days"], fontsize=LABEL_SIZE)
+        ax.set_ylim(0, max(values) * 1.3)
+        ax.set_yticks([])
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(length=0, colors=INK)
+        ax.set_title(label, loc="left", fontsize=11, color=INK)
+
+    bars(axes[0], "coffees", lambda v: f"{v:.1f}", "coffees a day")
+    bars(axes[2], "spotify_pc_minutes", lambda v: f"{v:.0f} min", "music on my computer")
+
+    ax = axes[1]
+    calm_h, busy_h = contrast.loc["first_coffee_hour", "calm_mean"], contrast.loc["first_coffee_hour", "busy_mean"]
+    ax.hlines(0.5, 11.5, 16, color=GRID, linewidth=2)
+    ax.annotate("", xy=(busy_h, 0.5), xytext=(calm_h, 0.5),
+                arrowprops=dict(arrowstyle="->", color=INK_2, linewidth=1.5, shrinkA=10, shrinkB=10))
+    for h, color, label in [(calm_h, calm, "calmest days"), (busy_h, busy, "hardest days")]:
+        ax.scatter([h], [0.5], s=260, color=color, zorder=3)
+        ax.annotate(clock(h), (h, 0.5), xytext=(0, 16), textcoords="offset points", ha="center",
+                    fontsize=15, fontweight="bold", color=INK)
+        ax.annotate(label, (h, 0.5), xytext=(0, -24), textcoords="offset points", ha="center",
+                    fontsize=LABEL_SIZE, color=INK)
+    minutes = round((calm_h - busy_h) * 60)
+    ax.annotate(f"{minutes} min earlier", ((calm_h + busy_h) / 2, 0.5), xytext=(0, 48), textcoords="offset points",
+                ha="center", fontsize=LABEL_SIZE, color=INK_2)
+    ax.set_xlim(11.5, 16)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    ax.set_title("first coffee of the day", loc="left", fontsize=11, color=INK)
+
+    fig.text(0.01, 0.01, "Hardest and calmest quarter of 425 days, each compared with days of the same month "
+             "and weekday.", fontsize=TICK_SIZE, color=INK_2)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
 def main() -> None:
     ensure_dirs()
     daily = pd.read_parquet(DAILY)
@@ -357,6 +411,8 @@ def main() -> None:
         day_types_plot(daily.loc[types.index], types)
     else:
         print("Skipped day_types.png: run `python -m src.day_types` first")
+    if BUSY_CALM.exists():
+        hero(pd.read_csv(BUSY_CALM, index_col="habit"))
     if ML_RESULTS.exists():
         auc_ladder(pd.read_csv(ML_RESULTS))
     else:

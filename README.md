@@ -1,24 +1,35 @@
-# Cognitive Load and Daily Habits
+# How hard is my mind working today? Ask my coffee.
 
-> Do my daily habits move together with how hard I think?
-> A personal-data study of my ChatGPT use, coffee, TikTok, steps and music listening.
+*Cognitive Load and Daily Habits · DSA210 Introduction to Data Science, Sabancı University*
 
-*DSA210 Introduction to Data Science, Sabancı University. Work in progress.*
+Until the middle of 2025, ChatGPT was something I opened now and then: on one
+day in six, for a few minutes. Then AI made knowledge easy to reach, and I
+threw myself into learning: courses, coding, LeetCode, hard problems, my own
+projects and apps. From autumn 2025 ChatGPT was part of almost every day, for
+about two hours.
 
-## Idea
+![ChatGPT use by month](figures/adoption.png)
 
-Instead of asking *"how much did I use ChatGPT?"*, this project asks
-*"how demanding was the work I did through ChatGPT that day?"*
-I build a daily **cognitive load index** from my own ChatGPT conversations and
-compare it with my everyday habits: coffee, TikTok, walking and music.
+**Did this new rhythm show up in the rest of my day?** My ChatGPT history is a
+record of that thinking: how long I worked, how much I wrote, and how hard it
+was. I turned 14 months of it into a daily **mental workload** score and lined
+it up with my coffee receipts, steps, TikTok and Spotify.
 
-## Research questions
+### On my hardest days
 
-1. Which habits change together with my daily cognitive load?
-2. Do these relationships hold across periods, such as semester vs. break, or year to year?
-3. How much do the answers depend on method choices, such as how the index is built or how a "day" is defined?
+- ☕ **I drink 70% more coffee**: 1.7 cups instead of 1.0
+- ⏰ **My first coffee comes 79 minutes earlier**: 13:36 instead of 14:54
+- 🎧 **I put on music at my computer**: 19 minutes instead of 8
 
-This is an observational study of one person (n = 1). **No causal claims are made.**
+![Hardest vs calmest days](figures/hero.png)
+
+This holds in every semester, in exam weeks and in holidays, on campus and off,
+and in **all 192 versions of the analysis**. A model that predicts busy days
+from eleven habits relies on exactly these three. TikTok, steps and phone
+listening show no reliable link with my workload.
+
+*One person, observed for a year: these habits move together with my workload,
+and nothing here claims that one causes the other.*
 
 ## Data
 

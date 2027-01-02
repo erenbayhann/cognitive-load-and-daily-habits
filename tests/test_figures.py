@@ -76,3 +76,13 @@ def test_day_types_plot_draws_monthly_shares(tmp_path):
     path = tmp_path / "types.png"
     day_types_plot(daily, types, path=path)
     assert path.stat().st_size > 0
+
+
+def test_hero_plot_and_clock(tmp_path):
+    from src.figures import clock, hero
+    assert clock(13.6) == "13:36" and clock(9.0) == "09:00"
+    contrast = pd.DataFrame({"busy_mean": [1.7, 13.6, 19.0], "calm_mean": [1.0, 14.9, 8.0]},
+                            index=pd.Index(["coffees", "first_coffee_hour", "spotify_pc_minutes"], name="habit"))
+    path = tmp_path / "hero.png"
+    hero(contrast, path=path)
+    assert path.stat().st_size > 0
