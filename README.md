@@ -116,27 +116,73 @@ overall; it moves from my phone to my computer.
 
 Numbers, tables and the rest of the figures: [docs/findings.md](docs/findings.md).
 
-## Repository layout
+## Can a model spot a busy day?
+
+A day counts as **busy** when its workload is above the median of the previous
+four weeks. Models are trained only on earlier days and tested on later ones,
+and no feature looks into the future (a unit test checks exactly that).
+
+| What the model knows | AUC on unseen days |
+|---|---|
+| the calendar | 0.57 |
+| + my workload of recent days | 0.67 |
+| **+ today's habits** | **0.69** |
+| **habits only**, nothing else | **0.61** |
+
+0.5 is guessing. Habits alone tell busy from calm days better than chance.
+The habits the model relies on most are **coffee, music on the computer and the
+time of the first coffee**: the same three as the statistics, found by a
+different method.
+
+![AUC ladder](figures/auc_ladder.png)
+
+**Three kinds of day** appear when days are clustered on habits alone:
+*coffee at the desk* is the busiest, *music on the move* is average, and the
+*no-coffee day* is the calmest. Coffee-at-the-desk days grew from about a
+quarter of my days in autumn 2025 to two thirds in July 2026.
+
+![Day types](figures/day_types.png)
+
+Details: [notebooks/04_ml.ipynb](notebooks/04_ml.ipynb).
+
+## Assumptions, ethics and privacy
+
+- **ChatGPT is the only AI assistant I use**, so its history covers my
+  AI-assisted thinking work. Work done without it, such as reading on paper,
+  does not show up.
+- **I hardly drink coffee anywhere but Starbucks**, so the app history stands in
+  for my daily coffee.
+- **Only my own data**, from my own accounts. Nothing about other people is
+  used: TikTok messages and contacts are never read, device names are replaced
+  by labels, and store names, song titles and IP addresses are never stored.
+- **Nothing leaves my machine.** All processing is local, with no external
+  services, and no raw or daily data is in this repository. Figures show
+  summaries; the calendar heatmap shows each day only as one of five levels.
+
+## Limitations
+
+- One person and about one year of observation: results describe me, and show
+  what moves together, not what causes what.
+- The workload index measures work done with ChatGPT; a hard day of thinking
+  away from it looks calm.
+- Campus days are inferred from campus coffee. That makes the campus check
+  strict for the coffee result, because it can only shrink it.
+
+## Repository
 
 ```
-src/        reproducible pipeline: one parser and check per source, index, daily table, figures
-tests/      unit tests on hand-made examples (no personal data)
-notebooks/  01_index (index vs. an earlier export), 02_eda (exploration)
-figures/    charts used in this README and the presentation
-docs/       methodology, data dictionary, plan
-data/       calendar.csv only; personal exports stay local (gitignored)
+src/        one module per step: parsers and checks per source, index, analysis, ML, figures
+tests/      124 unit tests on made-up data (no personal data needed)
+notebooks/  01_index (index check), 02_eda (exploration), 04_ml (prediction, day types)
+figures/    every chart in this README
+docs/       findings, methodology, data dictionary, plan
+data/       calendar.csv only; personal exports stay on my machine
 ```
 
-## Reproduce
+**Reproduce** with your own exports in `data/raw/` (paths in `src/paths.py`):
 
 ```bash
 pip install -r requirements.txt
-# place your own exports under data/raw/ (see src/paths.py), then:
-python -m src.chatgpt_parse && python -m src.validate_chatgpt
-python -m src.chatgpt_features && python -m src.difficulty && python -m src.load_index
-python -m src.tiktok_parse && python -m src.validate_tiktok
-python -m src.health_parse && python -m src.starbucks_parse
-python -m src.spotify_parse && python -m src.validate_spotify && python -m src.chatgpt_music
-python -m src.build_daily && python -m src.validate && python -m src.figures
-python -m pytest
+python -m src.run_all     # 19 steps, about 4 minutes; stops if any check fails
+python -m pytest          # runs without any personal data
 ```
